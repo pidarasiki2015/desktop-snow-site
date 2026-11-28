@@ -1,14 +1,8 @@
 /* ============================================================
-   Desktop Snow — перспективное снежное поле первого экрана
-   Canvas 2D + heightmap в экранно-перспективной сетке.
-   Без зависимостей. Цель: стабильные 60 FPS.
-
-   Слои:
-     1. статичный «запечённый» снег: градиент глубины + дюны
-        (value-noise в мировых координатах) + зерно — считается
-        один раз на resize, поэтому кадр стоит почти ничего;
-     2. деформация от курсора: вмятина + валик, с заметанием;
-     3. снегопад (3 слоя) и редкие искры.
+   Desktop Snow — снежное поле первого экрана
+   WebGL: heightmap в текстуре (R16F / float, LINEAR) + GLSL-шейдер.
+   Fallback: гладкий Canvas2D (билинейная выборка, без сетки).
+   Без зависимостей.
    ============================================================ */
 (function () {
   'use strict';
@@ -16,138 +10,68 @@
   var canvas = document.getElementById('snowfield');
   if (!canvas) return;
   var hero = canvas.parentElement;
-  var ctx = canvas.getContext('2d', { alpha: true });
-  if (!ctx) return;
-
   var snowCanvas = document.getElementById('snowfall');
   var sctx = snowCanvas ? snowCanvas.getContext('2d', { alpha: true }) : null;
 
   /* ---------------- сцена ---------------- */
 
-  var HORIZON = 0.36;
-  var COLS = 320;
-  var ROWS = 176;
+  var HORIZON = 0.42;
+  var COLS = 256;
+  var ROWS = 160;
   var Z_NEAR = 1;
-  var Z_FAR = 18;
+  var Z_FAR = 20;
   var INV_NEAR = 1 / Z_NEAR;
   var INV_FAR = 1 / Z_FAR;
 
-  var LX = -0.45, LY = 0.78, LZ = 0.42;
-  var LLEN = Math.sqrt(LX * LX + LY * LY + LZ * LZ);
-  LX /= LLEN; LY /= LLEN; LZ /= LLEN;
-
-  var SLOPE_K = 0.65;     // крутизна рельефа в нормалях
-  var DUNE_GAIN = 1.85;   // усиление статичных дюн (только для нормалей)
-  var DENT_K = 34;        // тень внутри следа
-  var RIDGE_K = 30;       // блик на валике
-  var AMBIENT = 0.66;
-  var DIFFUSE = 0.42;
-
-  var C_NEAR = [214, 236, 255];   // #d6ecff — передний план
-  var C_FAR = [16, 37, 60];       // #10253c — у горизонта
-  var C_SKY = [13, 34, 56];       // #0d2238 — небо на линии горизонта
-  var C_DENT = [29, 59, 92];      // #1d3b5c
-  var C_DENT_DEEP = [43, 82, 122];// #2b527a
-  var C_FROST = [244, 250, 255];  // #f4faff
+  var SLOPE = 0.72;          // усиление нормали от следов
+  var DUNE_SLOPE = 0.78;     // усиление нормали от заструг
+  var TAU = 1.70;            // заметание: 5 c → ~5 %
+  var DIFFUSE_K = 0.022;    // лёгкая диффузия высот (бархатные края)
 
   var PRESETS = {
-    light:  { r: 0.019, d: 0.016, lift: 0.013, wind: 0.55, decay: 1.9 },
-    medium: { r: 0.031, d: 0.026, lift: 0.019, wind: 1.0,  decay: 1.55 },
-    deep:   { r: 0.046, d: 0.038, lift: 0.027, wind: 1.35, decay: 1.25 }
+    light:  { r: 0.020, d: 0.014, lift: 0.009 },
+    medium: { r: 0.030, d: 0.026, lift: 0.021 },
+    deep:   { r: 0.045, d: 0.031, lift: 0.019 }
   };
   var level = 'medium';
 
+  var C_FAR = [0.106, 0.180, 0.271];    // #1B2E45
+  var C_NEAR = [0.427, 0.557, 0.690];   // #6D8EB0
+  var C_DENT = [0.047, 0.094, 0.160];   // #0C1829
+  var C_RIDGE = [0.839, 0.902, 0.969];  // #D6E6F7
+  var C_SKY = [0.043, 0.082, 0.141];    // #0B1524
+
   var reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   var debug = /[?&]debug/.test(location.search);
+  var forceNoGL = /[?&]nogl/.test(location.search);
 
   /* ---------------- состояние ---------------- */
 
   var W = 0, H = 0, DPR = 1;
-  var bw = 0, bh = 0, bhz = 0;
-  var S = 0.5;
-
-  var field = new Float32Array(COLS * ROWS);     // деформация, мировые единицы
-  var dune = new Float32Array(COLS * ROWS);      // запечённый рельеф
-  var nX = new Float32Array(COLS * ROWS);        // нормаль деформации по X (узлы)
-  var nZ = new Float32Array(COLS * ROWS);        // нормаль деформации по Z (узлы)
-
   var Z = new Float32Array(ROWS);
-  var CS = new Float32Array(ROWS);               // ширина ячейки в мире
-  var CD = new Float32Array(ROWS);               // глубина ячейки в мире
+  var CS = new Float32Array(ROWS);
+  var CD = new Float32Array(ROWS);
 
-  /* запечённый кадр поля (цвет + нормаль + базовая яркость) */
-  var sR = null, sG = null, sB = null;           // цвета
-  var sNx = null, sNz = null;                    // нормали рельефа
-  var sDim = null;                               // базовая яркость (AMBIENT + DIFFUSE*diff)
-
-  var colA = new Int32Array(1);
-  var colN = new Int32Array(1);
-  var colF = new Float32Array(1);
-  var rowA = new Int32Array(1);
-  var rowB = new Int32Array(1);
-  var rowF = new Float32Array(1);
-  var rowG = new Int32Array(1);
-  var rowW = new Float32Array(1);
-  var rowD = new Float32Array(1);
-
-  var off = document.createElement('canvas');
-  var octx = off.getContext('2d');
-  var imgData = null;
-  var data = null;
-  var data32 = null;
-
-  var drifts = document.createElement('canvas');
-  var dctx = drifts.getContext('2d');
+  var ht = new Float32Array(COLS * ROWS);      // деформация (мировые единицы)
+  var dune = new Float32Array(COLS * ROWS);    // статичный рельеф
 
   var gLo = ROWS, gHi = -1;
-  var dirtyLo = 0, dirtyHi = 0;
-  var dirty = true;
+  var dirtyLo = 0, dirtyHi = 0, dirty = true;
 
-  var flakes = [];
-  var sparkles = [];
-  var time = 0;
-  var raf = 0;
-  var lastTs = 0;
+  var time = 0, lastTs = 0, raf = 0;
   var lastMove = -1e9;
   var fps = 0, fpsAcc = 0, fpsFrames = 0;
-  var idleSkip = 0;
-  var peakShadeMs = 0;
+  var peakShadeMs = 0, avgShadeMs = 0;
+  var frozen = false;
+  var simTime = 0, frameCount = 0;
 
-  var pointer = { x: 0, y: 0, active: false };
-
-  /* ---------------- шум ---------------- */
-
-  function hash2(ix, iy) {
-    var h = (ix * 374761393 + iy * 668265263) | 0;
-    h = (h ^ (h >> 13)) | 0;
-    h = (h * 1274126177) | 0;
-    h = h ^ (h >> 16);
-    return (h >>> 0) / 4294967296;
-  }
-
-  function smoothT(t) { return t * t * (3 - 2 * t); }
-
-  function vnoise(x, y) {
-    var x0 = Math.floor(x), y0 = Math.floor(y);
-    var fx = smoothT(x - x0), fy = smoothT(y - y0);
-    var a = hash2(x0, y0), b = hash2(x0 + 1, y0);
-    var c = hash2(x0, y0 + 1), d = hash2(x0 + 1, y0 + 1);
-    var t1 = a + (b - a) * fx;
-    var t2 = c + (d - c) * fx;
-    return t1 + (t2 - t1) * fy;
-  }
-
-  function fbm(x, y) {
-    return vnoise(x, y) * 0.62 +
-           vnoise(x * 2.17 + 13.7, y * 2.17 - 8.1) * 0.26 +
-           vnoise(x * 4.9 - 5.3, y * 4.9 + 3.9) * 0.12;
-  }
+  var pointer = { x: 0, y: 0, active: false, vx: 0 };
+  var dbg = { events: 0, stamps: 0, skipped: 0, writes: 0, gcMin: 1e9, gcMax: -1e9 };
 
   /* ---------------- геометрия ---------------- */
 
   function buildRows() {
-    var r;
-    for (r = 0; r < ROWS; r++) {
+    for (var r = 0; r < ROWS; r++) {
       var t = r / (ROWS - 1);
       Z[r] = 1 / (INV_FAR + t * (INV_NEAR - INV_FAR));
     }
@@ -159,168 +83,642 @@
     }
   }
 
-  /* рельеф: дюны в мировых координатах — перспектива получается сама */
+  /* ---------------- шум и рельеф ---------------- */
+
+  function hash2(ix, iy) {
+    var h = (ix * 374761393 + iy * 668265263) | 0;
+    h = (h ^ (h >> 13)) | 0;
+    h = (h * 1274126177) | 0;
+    return ((h ^ (h >> 16)) >>> 0) / 4294967296;
+  }
+  function smoothT(t) { return t * t * (3 - 2 * t); }
+  function vnoise(x, y) {
+    var x0 = Math.floor(x), y0 = Math.floor(y);
+    var fx = smoothT(x - x0), fy = smoothT(y - y0);
+    var a = hash2(x0, y0), b = hash2(x0 + 1, y0);
+    var c = hash2(x0, y0 + 1), d = hash2(x0 + 1, y0 + 1);
+    var t1 = a + (b - a) * fx, t2 = c + (d - c) * fx;
+    return t1 + (t2 - t1) * fy;
+  }
+  function fbm(x, y) {
+    return vnoise(x, y) * 0.62 +
+           vnoise(x * 2.17 + 13.7, y * 2.17 - 8.1) * 0.26 +
+           vnoise(x * 4.9 - 5.3, y * 4.9 + 3.9) * 0.12;
+  }
+
   function buildDunes() {
+    var ca = Math.cos(0.44), sa = Math.sin(0.44);
     for (var r = 0; r < ROWS; r++) {
       var t = r / (ROWS - 1);
       var wz = Z[r];
       var base = r * COLS;
-      /* косые заструги: домен шума повёрнут, поэтому гребни уходят в перспективу */
-      var ca = Math.cos(0.46), sa = Math.sin(0.46);
       for (var c = 0; c < COLS; c++) {
         var wx = ((c / (COLS - 1)) * 2 - 1) * wz * 0.9;
         var u = wx * ca - wz * sa;
         var v = wx * sa + wz * ca;
-        var big = fbm(u * 3.6, v * 1.25) - 0.5;
-        var small = fbm(u * 11.5 + 3.7, v * 5.2 + 7.3) - 0.5;
-        var fine = fbm(u * 27 + 11.1, v * 13 + 5.9) - 0.5;
-        var h = big * 0.17 + small * 0.055 + fine * 0.020;
-        /* у горизонта снег ровнее — дюны «замываются» дымкой */
+        var h = (fbm(u * 3.6, v * 1.25) - 0.5) * 0.075 +
+                (fbm(u * 11.5 + 3.7, v * 5.2 + 7.3) - 0.5) * 0.024 +
+                (fbm(u * 27 + 11.1, v * 13 + 5.9) - 0.5) * 0.009;
         dune[base + c] = h * (0.55 + 0.45 * t);
       }
     }
   }
 
-  function buildTables() {
-    var x, y;
+  /* ---------------- симуляция ---------------- */
 
-    colA = new Int32Array(bw);
-    colN = new Int32Array(bw);
-    colF = new Float32Array(bw);
-    for (x = 0; x < bw; x++) {
-      var gx = (x / (bw - 1 || 1)) * (COLS - 1);
-      var i0 = Math.floor(gx);
-      if (i0 > COLS - 1) i0 = COLS - 1;
-      colA[x] = i0;
-      colN[x] = (i0 + 1 <= COLS - 1) ? 1 : 0;
-      colF[x] = gx - i0;
-    }
+  function clampH(v) {
+    if (v > 0.075) return 0.075;
+    if (v < -0.09) return -0.09;
+    return v;
+  }
 
-    rowA = new Int32Array(bh);
-    rowB = new Int32Array(bh);
-    rowF = new Float32Array(bh);
-    rowG = new Int32Array(bh);
-    rowW = new Float32Array(bh);
-    rowD = new Float32Array(bh);
-    for (y = bhz; y < bh; y++) {
-      var t = (y - bhz) / (bh - bhz || 1);
-      var gr = t * (ROWS - 1);
-      var r0 = Math.floor(gr);
-      if (r0 > ROWS - 1) r0 = ROWS - 1;
-      var r1 = Math.min(r0 + 1, ROWS - 1);
-      rowA[y] = r0 * COLS;
-      rowB[y] = r1 * COLS;
-      rowF[y] = gr - r0;
-      rowG[y] = r0;
-      rowW[y] = Math.max(0.0001, CS[r0] * SLOPE_K);
-      rowD[y] = Math.max(0.0001, CD[r0] * SLOPE_K);
+  function markRows(g0, g1) {
+    if (g1 < g0) return;
+    if (g0 < gLo) gLo = g0;
+    if (g1 > gHi) gHi = g1;
+    var y0 = Math.max(0, g0 - 2);
+    var y1 = Math.min(ROWS - 1, g1 + 2);
+    if (dirty) {
+      if (y0 < dirtyLo) dirtyLo = y0;
+      if (y1 > dirtyHi) dirtyHi = y1;
+    } else {
+      dirtyLo = y0; dirtyHi = y1; dirty = true;
     }
   }
 
-  /* ---------------- запекание статичного снега ---------------- */
+  function markAll() {
+    dirtyLo = 0; dirtyHi = ROWS - 1; dirty = true;
+    gLo = 0; gHi = ROWS - 1;
+  }
 
-  function bakeStatic() {
-    var n = bw * bh;
-    if (!sR || sR.length !== n) {
-      sR = new Uint8ClampedArray(n);
-      sG = new Uint8ClampedArray(n);
-      sB = new Uint8ClampedArray(n);
-      sNx = new Float32Array(n);
-      sNz = new Float32Array(n);
-      sDim = new Float32Array(n);
+  function stamp(gc, gr) {
+    var cfg = PRESETS[level];
+    var rr = gr < 0 ? 0 : (gr > ROWS - 1 ? ROWS - 1 : Math.round(gr));
+    var dc = Math.max(1.0, cfg.r / (CS[rr] || 0.01));
+    var dr = Math.max(1.0, cfg.r / (CD[rr] || 0.01));
+
+    var c0 = Math.max(0, Math.floor(gc - dc * 2.8));
+    var c1 = Math.min(COLS - 1, Math.ceil(gc + dc * 2.8));
+    var r0 = Math.max(0, Math.floor(gr - dr * 2.8));
+    var r1 = Math.min(ROWS - 1, Math.ceil(gr + dr * 2.8));
+
+    for (var j = r0; j <= r1; j++) {
+      var base = j * COLS;
+      var dy = (j - gr) / dr;
+      var dy2 = dy * dy;
+      for (var i = c0; i <= c1; i++) {
+        var dx = (i - gc) / dc;
+        var d2 = dx * dx + dy2;
+        var k = d2 * 1.9;
+        var kk = Math.sqrt(d2);
+        var v = ht[base + i];
+
+        /* вмятина: гауссов профиль, углубляем (min) по перекрытиям */
+        var dent = -cfg.d * Math.exp(-k);
+        if (dent < v) {
+          v = dent;
+        } else if (kk > 1.75 && v > -0.003) {
+          /* валик только на нетронутом снегу, иначе он затирал бы чужой след */
+          var rg = (kk - 2.15) * 1.1;
+          var ridge = cfg.lift * Math.exp(-rg * rg);
+          if (ridge > v) v = ridge;
+        }
+
+        ht[base + i] = clampH(v);
+      }
     }
 
-    for (var y = bhz; y < bh; y++) {
-      var ia0 = rowA[y], ib0 = rowB[y], fy = rowF[y];
-      var g = rowG[y];
-      var invCw = 1 / rowW[y];
-      var invCd = 1 / rowD[y];
-      var t = (y - bhz) / (bh - bhz || 1);
+    dbg.writes += (c1 - c0 + 1) * (r1 - r0 + 1);
+    dbg.gcMin = Math.min(dbg.gcMin, gc);
+    dbg.gcMax = Math.max(dbg.gcMax, gc);
+    markRows(r0, r1);
+  }
 
-      /* цвет поверхности по глубине */
-      var tt = Math.pow(t, 0.72);
-      var cr0 = C_FAR[0] + (C_NEAR[0] - C_FAR[0]) * tt;
-      var cg0 = C_FAR[1] + (C_NEAR[1] - C_FAR[1]) * tt;
-      var cb0 = C_FAR[2] + (C_NEAR[2] - C_FAR[2]) * tt;
+  function stepSim(dt) {
+    if (frozen || gHi < gLo) return;
 
-      /* дымка у горизонта: цвет сходится с небом, шва нет */
-      var haze = Math.pow(1 - t, 7) * 0.9;
-      var skyMix = 1 - Math.min(1, t / 0.06);
-      var mixSky = skyMix * 0.9 + haze * 0.1;
-      cr0 += (C_SKY[0] - cr0) * mixSky;
-      cg0 += (C_SKY[1] - cg0) * mixSky;
-      cb0 += (C_SKY[2] - cb0) * mixSky;
+    var dec = Math.exp(-dt / TAU);
+    var alive = false;
+    var r, c, base;
 
-      var p = (y * bw) << 2;
-      var i = y * bw;
+    /* заметание */
+    for (r = gLo; r <= gHi; r++) {
+      base = r * COLS;
+      for (c = 0; c < COLS; c++) {
+        var v = ht[base + c];
+        if (v === 0) continue;
+        v *= dec;
+        if (v < 0.0002 && v > -0.0002) { ht[base + c] = 0; }
+        else { ht[base + c] = v; alive = true; }
+      }
+    }
 
-      for (var x = 0; x < bw; x++, p += 4, i++) {
-        var ca = colA[x], na = colN[x], fx = colF[x];
+    /* диффузия к соседям — края всегда мягкие */
+    if (alive && DIFFUSE_K > 0) {
+      for (r = gLo; r <= gHi; r++) {
+        base = r * COLS;
+        var up = r > 0 ? -COLS : 0;
+        var dn = r < ROWS - 1 ? COLS : 0;
+        for (c = 1; c < COLS - 1; c++) {
+          var i0 = base + c;
+          var s = ht[i0 - 1] + ht[i0 + 1] + ht[i0 + up] + ht[i0 + dn];
+          ht[i0] += (s * 0.25 - ht[i0]) * DIFFUSE_K;
+        }
+      }
+    }
 
-        var a = dune[ia0 + ca];
-        var b = dune[ia0 + ca + na];
-        var c = dune[ib0 + ca];
-        var d = dune[ib0 + ca + na];
+    markRows(gLo, gHi);
+    if (!alive) { gLo = ROWS; gHi = -1; }
+  }
 
-        var dhdc = ((b - a) * (1 - fy) + (d - c) * fy) * DUNE_GAIN;
-        var dhdr = ((c - a) * (1 - fx) + (d - b) * fx) * DUNE_GAIN;
+  /* ---------------- WebGL ---------------- */
 
-        var nx = -dhdc * invCw;
-        var nz = -dhdr * invCd;
-        var invLen = 1 / Math.sqrt(nx * nx + 1 + nz * nz);
-        var diff = (nx * LX + LY + nz * LZ) * invLen;
-        var dim = AMBIENT + DIFFUSE * diff;
+  var gl = null, isGL2 = false, prog = null, uniforms = {};
+  var texDeform = null, texDune = null, glReady = false;
+  var halfBuf = null, floatBuf = null;
+  var f32 = new Float32Array(1), i32 = new Int32Array(f32.buffer), u16 = new Uint16Array(f32.buffer);
 
-        sNx[i] = nx;
-        sNz[i] = nz;
-        sDim[i] = dim;
+  function toHalf(v) {
+    f32[0] = v;
+    var x = i32[0];
+    var sign = (x >> 16) & 0x8000;
+    var exp = (x >> 23) & 0xff;
+    var man = x & 0x7fffff;
+    if (exp === 0xff) return sign | 0x7c00 | (man ? 0x200 : 0);
+    var e = exp - 127 + 15;
+    if (e >= 31) return sign | 0x7c00;
+    if (e <= 0) {
+      if (e < -10) return sign;
+      man = (man | 0x800000) >> (1 - e);
+      return sign | (man >> 13);
+    }
+    return sign | (e << 10) | (man >> 13);
+  }
 
-        var grain = (hash2(x * 7 + 11, y * 13 + 5) - 0.5) * 9;
-        var fine = (hash2(x * 31 + 3, y * 17 + 29) - 0.5) * 5;
+  var VERT = [
+    'attribute vec2 aPos;',
+    'void main(){ gl_Position = vec4(aPos, 0.0, 1.0); }'
+  ].join('\n');
 
-        sR[i] = cr0 * dim + grain + fine;
-        sG[i] = cg0 * dim + grain + fine;
-        sB[i] = cb0 * dim + grain * 0.9 + fine * 0.9;
+  var FRAG = [
+    'precision highp float;',
+    'uniform sampler2D uDeform;',
+    'uniform sampler2D uDune;',
+    'uniform vec2 uRes;',
+    'uniform vec2 uTexel;',
+    'uniform vec2 uGrid;',
+    'uniform float uHorizon;',
+    'uniform float uTime;',
+    'uniform float uNear;',
+    'uniform float uFar;',
+    'uniform float uSlope;',
+    'uniform vec3 uColFar;',
+    'uniform vec3 uColNear;',
+    'uniform vec3 uColDent;',
+    'uniform vec3 uColRidge;',
+    'uniform vec3 uColSky;',
+    'uniform float uShowH;',
+    '',
+    'float hash(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123); }',
+    '',
+    'void main(){',
+    '  vec2 uv = gl_FragCoord.xy / uRes;',
+    '  float sx = uv.x;',
+    '  float sy = 1.0 - uv.y;',
+    '  float a = smoothstep(uHorizon, uHorizon + 0.0022, sy);',
+    '  if (a <= 0.001) { gl_FragColor = vec4(0.0); return; }',
+    '',
+    '  float t = clamp((sy - uHorizon) / (1.0 - uHorizon), 0.0, 1.0);',
+    '  float invZ = 1.0 / uFar + t * (1.0 / uNear - 1.0 / uFar);',
+    '  float Z = 1.0 / invZ;',
+    '  float wx = (sx - 0.5) * 2.0 * Z;',
+    '  float wz = Z;',
+    '',
+    '  vec2 hm = vec2(sx, t);',
+    '  float h  = texture2D(uDeform, hm).r;',
+    '  float hl = texture2D(uDeform, hm - vec2(uTexel.x, 0.0)).r;',
+    '  float hr = texture2D(uDeform, hm + vec2(uTexel.x, 0.0)).r;',
+    '  float hu = texture2D(uDeform, hm - vec2(0.0, uTexel.y)).r;',
+    '  float hd = texture2D(uDeform, hm + vec2(0.0, uTexel.y)).r;',
+    '',
+    '  float dwx = max(2.0 * Z / uGrid.x, 1e-5);',
+    '  float dwz = max(abs(Z * Z * (1.0 / uNear - 1.0 / uFar)) / uGrid.y, 1e-5);',
+    '  float dhdx = (hr - hl) / (2.0 * dwx);',
+    '  float dhdz = (hd - hu) / (2.0 * dwz);',
+    '',
+    '  vec2 dn = texture2D(uDune, hm).xy * 2.0 - 1.0;',
+    '  vec3 N = normalize(vec3(dn.x - dhdx * uSlope, 1.0, dn.y - dhdz * uSlope));',
+    '',
+    '  vec3 L = normalize(vec3(-0.45, 0.78, 0.42));',
+    '  float diff = clamp(dot(N, L), 0.0, 1.0);',
+    '  float lum = 0.72 + 0.42 * diff;',
+    '',
+    '  vec3 base = mix(uColFar, uColNear, pow(t, 0.72));',
+    '  vec3 col = base * lum;',
+    '',
+    '  float shadow = clamp(-h * 30.0, 0.0, 1.0);',
+    '  float ridgeT = clamp(h * 55.0, 0.0, 1.0);',
+    '  col = mix(col, uColDent, shadow * 0.66);',
+    '',
+    '  col = mix(col, uColRidge, ridgeT * 0.5);',
+    '',
+    '  vec2 cell = floor(vec2(wx, wz) * 85.0);',
+    '  float rnd = hash(cell);',
+    '  float tw = 0.5 + 0.5 * sin(uTime * 2.1 + rnd * 43.0);',
+    '  float spark = smoothstep(0.9968, 1.0, rnd) * tw * smoothstep(0.06, 0.35, t);',
+    '  col += spark * vec3(0.65, 0.80, 0.95) * 0.85;',
+    '',
+    '  col = mix(uColSky, col, smoothstep(0.0, 0.13, t));',
+    '  col += (hash(gl_FragCoord.xy + uTime) - 0.5) / 255.0;',
+    '',
+    '  if (uShowH > 0.5) { col = vec3(clamp(-h * 40.0, 0.0, 1.0), clamp(h * 40.0, 0.0, 1.0), 0.0); }',
+    '  gl_FragColor = vec4(col, a);',
+    '}'
+  ].join('\n');
+
+  function compile(type, src) {
+    var sh = gl.createShader(type);
+    gl.shaderSource(sh, src);
+    gl.compileShader(sh);
+    if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) {
+      var log = gl.getShaderInfoLog(sh);
+      gl.deleteShader(sh);
+      throw new Error('shader: ' + log);
+    }
+    return sh;
+  }
+
+  function initGL() {
+    try {
+      gl = canvas.getContext('webgl2', { alpha: true, antialias: false, premultipliedAlpha: false, powerPreference: 'high-performance' });
+      isGL2 = !!gl;
+      if (!gl) {
+        gl = canvas.getContext('webgl', { alpha: true, antialias: false, premultipliedAlpha: false });
+        if (gl) {
+          var f = gl.getExtension('OES_texture_float');
+          var fl = gl.getExtension('OES_texture_float_linear');
+          if (!f || !fl) { gl = null; }
+        }
+      }
+      if (!gl) return false;
+
+      var vs = compile(gl.VERTEX_SHADER, VERT);
+      var fs = compile(gl.FRAGMENT_SHADER, FRAG);
+      prog = gl.createProgram();
+      gl.attachShader(prog, vs);
+      gl.attachShader(prog, fs);
+      gl.linkProgram(prog);
+      if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error('link');
+      gl.useProgram(prog);
+
+      var buf = gl.createBuffer();
+      gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+      gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
+      var loc = gl.getAttribLocation(prog, 'aPos');
+      gl.enableVertexAttribArray(loc);
+      gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
+
+      ['uDeform', 'uDune', 'uRes', 'uTexel', 'uGrid', 'uHorizon', 'uTime', 'uNear', 'uFar',
+       'uSlope', 'uColFar', 'uColNear', 'uColDent', 'uColRidge', 'uColSky', 'uShowH'
+      ].forEach(function (n) { uniforms[n] = gl.getUniformLocation(prog, n); });
+
+      gl.uniform3fv(uniforms.uColFar, C_FAR);
+      gl.uniform3fv(uniforms.uColNear, C_NEAR);
+      gl.uniform3fv(uniforms.uColDent, C_DENT);
+      gl.uniform3fv(uniforms.uColRidge, C_RIDGE);
+      gl.uniform3fv(uniforms.uColSky, C_SKY);
+      gl.uniform1f(uniforms.uHorizon, HORIZON);
+      gl.uniform1f(uniforms.uNear, Z_NEAR);
+      gl.uniform1f(uniforms.uFar, Z_FAR);
+      gl.uniform1f(uniforms.uSlope, SLOPE);
+      gl.uniform2f(uniforms.uGrid, COLS, ROWS);
+      gl.uniform2f(uniforms.uTexel, 1 / COLS, 1 / ROWS);
+      gl.uniform1i(uniforms.uDeform, 0);
+      gl.uniform1i(uniforms.uDune, 1);
+      gl.uniform1f(uniforms.uShowH, 0);
+
+      texDeform = gl.createTexture();
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, texDeform);
+      gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+      if (isGL2) {
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.R16F, COLS, ROWS, 0, gl.RED, gl.HALF_FLOAT, null);
+      } else {
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.LUMINANCE, COLS, ROWS, 0, gl.LUMINANCE, gl.FLOAT, null);
+      }
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+
+      /* нормали заструг: RGBA8, запекаются один раз */
+      var duneBytes = new Uint8Array(COLS * ROWS * 4);
+      buildDuneTexture(duneBytes);
+      texDune = gl.createTexture();
+      gl.activeTexture(gl.TEXTURE1);
+      gl.bindTexture(gl.TEXTURE_2D, texDune);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, COLS, ROWS, 0, gl.RGBA, gl.UNSIGNED_BYTE, duneBytes);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+
+      halfBuf = new Uint16Array(COLS * ROWS);
+      floatBuf = new Float32Array(COLS * ROWS);
+      glReady = true;
+      return true;
+    } catch (e) {
+      gl = null;
+      glReady = false;
+      replaceCanvas();
+      return false;
+    }
+  }
+
+  /* WebGL-контекст нельзя заменить на 2d на том же элементе — делаем новый */
+  function replaceCanvas() {
+    var fresh = canvas.cloneNode(false);
+    canvas.parentNode.replaceChild(fresh, canvas);
+    canvas = fresh;
+    hero = canvas.parentElement;
+  }
+
+  function buildDuneTexture(out) {
+    var invCw = new Float32Array(ROWS), invCd = new Float32Array(ROWS);
+    for (var r = 0; r < ROWS; r++) {
+      invCw[r] = 1 / Math.max(1e-5, CS[r] * DUNE_SLOPE);
+      invCd[r] = 1 / Math.max(1e-5, CD[r] * DUNE_SLOPE);
+    }
+    for (r = 0; r < ROWS; r++) {
+      var c0 = r > 0 ? -COLS : 0;
+      var c1 = r < ROWS - 1 ? COLS : 0;
+      var base = r * COLS;
+      for (var c = 0; c < COLS; c++) {
+        var ci = Math.min(COLS - 1, c + 1);
+        var cp = Math.max(0, c - 1);
+        var dhdc = (dune[base + ci] - dune[base + cp]) / 2;
+        var dhdr = (dune[base + c + c1] - dune[base + c + c0]) / 2;
+        var nx = -dhdc * (invCw[r] + invCw[Math.min(ROWS - 1, r + 1)]) * 0.5;
+        var nz = -dhdr * (invCd[r] + invCd[Math.min(ROWS - 1, r + 1)]) * 0.5;
+        nx = Math.max(-1, Math.min(1, nx));
+        nz = Math.max(-1, Math.min(1, nz));
+        var o = (base + c) * 4;
+        out[o] = (nx * 0.5 + 0.5) * 255;
+        out[o + 1] = (nz * 0.5 + 0.5) * 255;
+        out[o + 2] = 0;
+        out[o + 3] = 255;
       }
     }
   }
 
-  function buildDrifts() {
-    drifts.width = Math.max(2, Math.round(bw * 0.62));
-    drifts.height = Math.max(2, Math.round((bh - bhz) * 0.62));
-    var w = drifts.width, h = drifts.height;
-    dctx.clearRect(0, 0, w, h);
+  function uploadDeform(y0, y1) {
+    if (!glReady) return;
+    var n = (y1 - y0 + 1) * COLS;
+    var off = y0 * COLS;
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, texDeform);
+    if (isGL2) {
+      for (var i = 0; i < n; i++) halfBuf[i] = toHalf(ht[off + i]);
+      gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, y0, COLS, y1 - y0 + 1, gl.RED, gl.HALF_FLOAT, halfBuf.subarray(0, n));
+    } else {
+      for (i = 0; i < n; i++) floatBuf[i] = ht[off + i];
+      gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, y0, COLS, y1 - y0 + 1, gl.LUMINANCE, gl.FLOAT, floatBuf.subarray(0, n));
+    }
+  }
 
-    var blobs = [
-      [0.16, 0.46, 0.30, 0.22, 0.045],
-      [0.54, 0.34, 0.40, 0.26, 0.038],
-      [0.87, 0.56, 0.26, 0.22, 0.042],
-      [0.34, 0.82, 0.44, 0.30, 0.032]
-    ];
-    for (var i = 0; i < blobs.length; i++) {
-      var b = blobs[i];
-      var grd = dctx.createRadialGradient(b[0] * w, b[1] * h, 0, b[0] * w, b[1] * h, b[2] * w);
-      grd.addColorStop(0, 'rgba(226, 242, 255, ' + b[4] + ')');
-      grd.addColorStop(0.65, 'rgba(226, 242, 255, ' + (b[4] * 0.3) + ')');
-      grd.addColorStop(1, 'rgba(226, 242, 255, 0)');
-      dctx.fillStyle = grd;
-      dctx.fillRect(0, 0, w, h);
+  function renderGL() {
+    gl.viewport(0, 0, canvas.width, canvas.height);
+    gl.clearColor(0, 0, 0, 0);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.uniform2f(uniforms.uRes, canvas.width, canvas.height);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+  }
+
+  /* ---------------- Canvas2D fallback (гладкий) ---------------- */
+
+  var fb = null;
+
+  function initFallback() {
+    var ctx = canvas.getContext('2d');
+    if (!ctx) return false;
+    var off = document.createElement('canvas');
+    fb = { ctx: ctx, off: off, octx: off.getContext('2d'), S: 0.42, bw: 0, bh: 0, img: null, data: null, u32: null,
+           sR: null, sG: null, sB: null, sNx: null, sNz: null, sDim: null,
+           colA: null, colN: null, colF: null, rowA: null, rowB: null, rowF: null, rowG: null };
+    return true;
+  }
+
+  function fallbackBake() {
+    var S = fb.S;
+    var bw = Math.max(300, Math.round(W * S));
+    var bh = Math.max(220, Math.round(H * S));
+    fb.bw = bw; fb.bh = bh;
+    fb.off.width = bw; fb.off.height = bh;
+    fb.img = fb.octx.createImageData(bw, bh);
+    fb.data = fb.img.data;
+    fb.u32 = new Uint32Array(fb.data.buffer);
+
+    var n = bw * bh;
+    fb.sR = new Uint8ClampedArray(n);
+    fb.sG = new Uint8ClampedArray(n);
+    fb.sB = new Uint8ClampedArray(n);
+    fb.sNx = new Float32Array(n);
+    fb.sNz = new Float32Array(n);
+    fb.sDim = new Float32Array(n);
+
+    fb.colA = new Int32Array(bw);
+    fb.colN = new Int32Array(bw);
+    fb.colF = new Float32Array(bw);
+    fb.rowA = new Int32Array(bh);
+    fb.rowB = new Int32Array(bh);
+    fb.rowF = new Float32Array(bh);
+    fb.rowG = new Int32Array(bh);
+
+    var x, y, i;
+    for (x = 0; x < bw; x++) {
+      var gx = (x / (bw - 1)) * (COLS - 1);
+      var i0 = Math.min(COLS - 1, Math.floor(gx));
+      fb.colA[x] = i0;
+      fb.colN[x] = i0 + 1 <= COLS - 1 ? 1 : 0;
+      fb.colF[x] = gx - i0;
     }
 
-    /* мягкое свечение над линией горизонта */
-    var hz = dctx.createLinearGradient(0, 0, 0, h * 0.30);
-    hz.addColorStop(0, 'rgba(125, 211, 252, 0)');
-    hz.addColorStop(0.45, 'rgba(125, 211, 252, 0.17)');
-    hz.addColorStop(1, 'rgba(125, 211, 252, 0)');
-    dctx.fillStyle = hz;
-    dctx.fillRect(0, 0, w, h * 0.22);
+    var hz = Math.round(bh * HORIZON);
+    for (y = hz; y < bh; y++) {
+      var t = (y - hz) / (bh - hz);
+      var gr = t * (ROWS - 1);
+      var r0 = Math.min(ROWS - 1, Math.floor(gr));
+      var r1 = Math.min(r0 + 1, ROWS - 1);
+      fb.rowA[y] = r0 * COLS;
+      fb.rowB[y] = r1 * COLS;
+      fb.rowF[y] = gr - r0;
+      fb.rowG[y] = r0;
+    }
 
-    /* нижняя кромка темнее — контент читается */
-    var bot = dctx.createLinearGradient(0, h * 0.78, 0, h);
-    bot.addColorStop(0, 'rgba(4, 11, 22, 0)');
-    bot.addColorStop(1, 'rgba(4, 11, 22, 0.16)');
-    dctx.fillStyle = bot;
-    dctx.fillRect(0, h * 0.78, w, h * 0.22);
+    var Lx = -0.45, Ly = 0.78, Lz = 0.42;
+    var ll = Math.sqrt(Lx * Lx + Ly * Ly + Lz * Lz);
+    Lx /= ll; Ly /= ll; Lz /= ll;
+
+    for (y = hz; y < bh; y++) {
+      var tt = Math.pow((y - hz) / (bh - hz), 0.72);
+      var br = C_FAR[0] + (C_NEAR[0] - C_FAR[0]) * tt;
+      var bg = C_FAR[1] + (C_NEAR[1] - C_FAR[1]) * tt;
+      var bb = C_FAR[2] + (C_NEAR[2] - C_FAR[2]) * tt;
+      var ia0 = fb.rowA[y], ib0 = fb.rowB[y], fy = fb.rowF[y];
+      var g = fb.rowG[y];
+      var iw = 1 / Math.max(1e-5, CS[g] * DUNE_SLOPE);
+      var id = 1 / Math.max(1e-5, CD[g] * DUNE_SLOPE);
+      var p = y * bw;
+
+      for (x = 0; x < bw; x++, p++) {
+        var ca = fb.colA[x], na = fb.colN[x], fx = fb.colF[x];
+        var a = dune[ia0 + ca], b = dune[ia0 + ca + na];
+        var c = dune[ib0 + ca], d = dune[ib0 + ca + na];
+        var dhdc = (b - a) * (1 - fy) + (d - c) * fy;
+        var dhdr = (c - a) * (1 - fx) + (d - b) * fx;
+        var nx = -dhdc * iw, nz = -dhdr * id;
+        var invLen = 1 / Math.sqrt(nx * nx + 1 + nz * nz);
+        var diff = (nx * Lx + Ly + nz * Lz) * invLen;
+        var dim = 0.72 + 0.42 * Math.max(0, diff);
+        i = p;
+        fb.sNx[i] = nx; fb.sNz[i] = nz; fb.sDim[i] = dim;
+        var grain = (hash2(x * 7 + 11, y * 13 + 5) - 0.5) * 6;
+        fb.sR[i] = br * dim * 255 + grain;
+        fb.sG[i] = bg * dim * 255 + grain;
+        fb.sB[i] = bb * dim * 255 + grain * 0.9;
+      }
+    }
+    fb.hz = hz;
+    fb.dirty = true;
+  }
+
+  function fallbackDraw(force) {
+    if (!fb) return;
+    if (!force && !dirty) return;
+    var bw = fb.bw, bh = fb.bh, u32 = fb.u32;
+    var hz = fb.hz;
+    var y0 = force ? hz : Math.max(hz, Math.floor(hz + (dirtyLo / (ROWS - 1)) * (bh - hz)) - 2);
+    var y1 = force ? bh - 1 : Math.min(bh - 1, Math.ceil(hz + (dirtyHi / (ROWS - 1)) * (bh - hz)) + 2);
+
+    var Lx = -0.45, Ly = 0.78, Lz = 0.42;
+    var ll = Math.sqrt(Lx * Lx + Ly * Ly + Lz * Lz);
+    Lx /= ll; Ly /= ll; Lz /= ll;
+
+    for (var y = y0; y <= y1; y++) {
+      var ia0 = fb.rowA[y], ib0 = fb.rowB[y], fy = fb.rowF[y];
+      var g = fb.rowG[y];
+      var iw = 1 / Math.max(1e-5, CS[g] * SLOPE);
+      var id = 1 / Math.max(1e-5, CD[g] * SLOPE);
+      var p = y * bw;
+      for (var x = 0; x < bw; x++, p++) {
+        var ca = fb.colA[x], na = fb.colN[x];
+        var a = ht[ia0 + ca], b = ht[ia0 + ca + na];
+        var c = ht[ib0 + ca], d = ht[ib0 + ca + na];
+        var sr = fb.sR[p], sg = fb.sG[p], sb = fb.sB[p];
+
+        if (a === 0 && b === 0 && c === 0 && d === 0) {
+          u32[p] = 0xff000000 | (sb << 16) | (sg << 8) | sr;
+          continue;
+        }
+
+        var fx = fb.colF[x];
+        var dhdc = (b - a) * (1 - fy) + (d - c) * fy;
+        var dhdr = (c - a) * (1 - fx) + (d - b) * fx;
+        var nx = fb.sNx[p] - dhdc * iw;
+        var nz = fb.sNz[p] - dhdr * id;
+        var invLen = 1 / Math.sqrt(nx * nx + 1 + nz * nz);
+        var diff = Math.max(0, (nx * Lx + Ly + nz * Lz) * invLen);
+        var factor = (0.72 + 0.42 * diff) / (fb.sDim[p] || 1);
+
+        var h = a + (b - a) * fx + (c - a) * fy + (a - b - c + d) * fx * fy;
+        var cr = sr * factor, cg = sg * factor, cb = sb * factor;
+
+        if (h < 0) {
+          var sm = Math.min(1, -h * 26) * 0.62;
+          cr += (C_DENT[0] * 255 - cr) * sm;
+          cg += (C_DENT[1] * 255 - cg) * sm;
+          cb += (C_DENT[2] * 255 - cb) * sm;
+        } else if (h > 0) {
+          var fr = Math.pow(diff, 5) * Math.min(1, h * 30) * 0.9;
+          cr += (C_RIDGE[0] * 255 - cr) * fr;
+          cg += (C_RIDGE[1] * 255 - cg) * fr;
+          cb += (C_RIDGE[2] * 255 - cb) * fr;
+        }
+
+        cr = cr < 0 ? 0 : (cr > 255 ? 255 : cr | 0);
+        cg = cg < 0 ? 0 : (cg > 255 ? 255 : cg | 0);
+        cb = cb < 0 ? 0 : (cb > 255 ? 255 : cb | 0);
+        u32[p] = 0xff000000 | (cb << 16) | (cg << 8) | cr;
+      }
+    }
+
+    /* буфер низкого разрешения → апскейл с билинейным сглаживанием */
+    if (force) fb.octx.putImageData(fb.img, 0, 0);
+    else fb.octx.putImageData(fb.img, 0, 0, 0, y0, bw, y1 - y0 + 1);
+
+    fb.ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+    fb.ctx.clearRect(0, 0, W, H);
+    fb.ctx.imageSmoothingEnabled = true;
+    fb.ctx.drawImage(fb.off, 0, 0, bw, bh, 0, 0, W, H);
+  }
+
+  /* ---------------- снегопад (2D-канва поверх) ---------------- */
+
+  var flakes = [];
+  var sprites = [];
+  var windX = 0;
+
+  function makeSprite(size, soft) {
+    var c = document.createElement('canvas');
+    c.width = c.height = size;
+    var x = c.getContext('2d');
+    var g = x.createRadialGradient(size / 2, size / 2, 0, size / 2, size / 2, size / 2);
+    g.addColorStop(0, 'rgba(236, 246, 255, ' + soft + ')');
+    g.addColorStop(0.45, 'rgba(224, 238, 255, ' + (soft * 0.5) + ')');
+    g.addColorStop(1, 'rgba(224, 238, 255, 0)');
+    x.fillStyle = g;
+    x.fillRect(0, 0, size, size);
+    return c;
+  }
+
+  function buildSnow() {
+    sprites = [makeSprite(10, 0.6), makeSprite(16, 0.55), makeSprite(26, 0.45)];
+    flakes.length = 0;
+    var total = Math.round(Math.min(180, Math.max(60, (W * H) / 9000)));
+    for (var i = 0; i < total; i++) {
+      var l = Math.random();
+      var layer = l < 0.5 ? 0 : (l < 0.82 ? 1 : 2);
+      flakes.push({
+        x: Math.random() * W,
+        y: Math.random() * H,
+        layer: layer,
+        r: [2.6, 5, 9][layer] * (0.7 + Math.random() * 0.7),
+        vy: [14, 28, 46][layer] * (0.8 + Math.random() * 0.5),
+        sway: [6, 11, 18][layer],
+        ph: Math.random() * 6.2832,
+        sp: 0.4 + Math.random() * 0.9
+      });
+    }
+  }
+
+  function drawSnow(dt) {
+    if (!sctx) return;
+    sctx.clearRect(0, 0, W, H);
+    for (var i = 0; i < flakes.length; i++) {
+      var f = flakes[i];
+      var depth = [0.45, 0.85, 1.3][f.layer];
+      f.y += f.vy * dt;
+      f.x += (windX * depth + Math.sin(time * f.sp + f.ph) * f.sway) * dt;
+      if (f.y > H + 20) { f.y = -20; f.x = Math.random() * W; }
+      if (f.x > W + 24) f.x -= W + 48;
+      if (f.x < -24) f.x += W + 48;
+      var s = sprites[f.layer];
+      var d = f.r * 2;
+      sctx.globalAlpha = [0.42, 0.5, 0.56][f.layer];
+      sctx.drawImage(s, f.x - f.r, f.y - f.r, d, d);
+    }
+    sctx.globalAlpha = 1;
+    windX *= 0.94;
   }
 
   /* ---------------- resize ---------------- */
@@ -333,8 +731,6 @@
 
     canvas.width = Math.round(W * DPR);
     canvas.height = Math.round(H * DPR);
-    ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
-    ctx.imageSmoothingEnabled = true;
 
     if (snowCanvas) {
       snowCanvas.width = Math.round(W * DPR);
@@ -342,425 +738,20 @@
       sctx.setTransform(DPR, 0, 0, DPR, 0, 0);
     }
 
-    S = W > 1500 ? 0.46 : 0.52;
-    var nw = Math.max(300, Math.round(W * S));
-    var nh = Math.max(220, Math.round(H * S));
-
-    if (nw !== bw || nh !== bh) {
-      bw = nw;
-      bh = nh;
-      bhz = Math.round(nh * HORIZON);
-      off.width = bw;
-      off.height = bh;
-      imgData = octx.createImageData(bw, bh);
-      data = imgData.data;
-      data32 = new Uint32Array(data.buffer);
-      sR = null;
-      buildRows();
-      buildDunes();
-      buildTables();
-      bakeStatic();
-    } else {
-      buildRows();
-      buildTables();
-      bakeStatic();
+    if (glReady) {
+      gl.viewport(0, 0, canvas.width, canvas.height);
+      markAll();
+      uploadDeform(0, ROWS - 1);
+      renderGL();
+      dirty = false;
+    } else if (fb) {
+      fallbackBake();
+      fallbackDraw(true);
+      dirty = false;
     }
 
-    buildDrifts();
-    buildFlakes();
-    buildSparkles();
-
-    markAllDirty();
-
-    if (reduceMotion) {
-      flush();
-      drawStatic();
-    }
-  }
-
-  /* ---------------- деформация ---------------- */
-
-  function clampH(v) {
-    if (v > 0.075) return 0.075;
-    if (v < -0.09) return -0.09;
-    return v;
-  }
-
-  function markRows(g0, g1) {
-    if (g1 < g0) return;
-    var y0 = Math.floor(bhz + (g0 / (ROWS - 1)) * (bh - bhz)) - 1;
-    var y1 = Math.ceil(bhz + ((g1 + 1) / (ROWS - 1)) * (bh - bhz)) + 1;
-    if (y0 < bhz) y0 = bhz;
-    if (y1 > bh - 1) y1 = bh - 1;
-    if (dirty) {
-      if (y0 < dirtyLo) dirtyLo = y0;
-      if (y1 > dirtyHi) dirtyHi = y1;
-    } else {
-      dirtyLo = y0;
-      dirtyHi = y1;
-      dirty = true;
-    }
-  }
-
-  function markAllDirty() {
-    dirtyLo = bhz;
-    dirtyHi = bh - 1;
-    dirty = true;
-  }
-
-  function stampScreen(x, y) {
-    var hz = H * HORIZON;
-    if (y < hz + 4 || y > H) return;
-
-    var bx = (x / W) * bw;
-    var by = bhz + ((y - hz) / (H - hz)) * (bh - bhz);
-    if (by < bhz || by > bh - 1) return;
-
-    var gc = (bx / bw) * (COLS - 1) + (Math.random() - 0.5) * 0.12;
-    var gr = ((by - bhz) / (bh - bhz)) * (ROWS - 1) + (Math.random() - 0.5) * 0.12;
-    stamp(gc, gr, 0.96 + Math.random() * 0.08);
-  }
-
-  function stamp(gc, gr, mul) {
-    var cfg = PRESETS[level];
-    mul = mul || 1;
-    var rr = gr < 0 ? 0 : (gr > ROWS - 1 ? ROWS - 1 : Math.round(gr));
-    var dc = Math.max(0.9, cfg.r / (CS[rr] || 0.01));
-    var dr = Math.max(0.9, cfg.r / (CD[rr] || 0.01));
-
-    var c0 = Math.max(0, Math.floor(gc - dc * 2.1));
-    var c1 = Math.min(COLS - 1, Math.ceil(gc + dc * 2.1));
-    var r0 = Math.max(0, Math.floor(gr - dr * 2.1));
-    var r1 = Math.min(ROWS - 1, Math.ceil(gr + dr * 2.1));
-
-    for (var j = r0; j <= r1; j++) {
-      var base = j * COLS;
-      var dy = (j - gr) / dr;
-      var dy2 = dy * dy;
-      for (var i = c0; i <= c1; i++) {
-        var dx = (i - gc) / dc;
-        var d2 = dx * dx + dy2;
-        if (d2 > 2.7) continue;
-        var v = field[base + i];
-        if (d2 < 1) {
-          /* вмятина: максимум по штампам, иначе перекрытия дают «гофру» */
-          var dent = cfg.d * mul * Math.pow(1 - d2, 1.5);
-          if (v > -dent) v = -dent;
-        } else if (d2 < 4.2) {
-          /* валик вытесненного снега по внешнему краю */
-          var k = Math.sqrt(d2);
-          /* валик — гладкий гауссов валок вокруг вмятины, набирается как
-             максимум (перекрывающиеся штампы не суммируются в «бусины») */
-          var gk = (k - 1.5) * 1.7;
-          var ridge = cfg.lift * mul * Math.exp(-gk * gk);
-          if (v < ridge) v = ridge;
-        }
-        field[base + i] = clampH(v);
-      }
-    }
-
-    if (r0 < gLo) gLo = r0;
-    if (r1 > gHi) gHi = r1;
-    markRows(r0, r1);
-  }
-
-  function decay(dt) {
-    if (gHi < gLo) return;
-    var k = Math.exp(-dt / PRESETS[level].decay);
-    var alive = false;
-
-    for (var r = gLo; r <= gHi; r++) {
-      var base = r * COLS;
-      for (var c = 0; c < COLS; c++) {
-        var v = field[base + c];
-        if (v === 0) continue;
-        v *= k;
-        if (v < 0.00022 && v > -0.00022) {
-          field[base + c] = 0;
-        } else {
-          field[base + c] = v;
-          alive = true;
-        }
-      }
-    }
-
-    markRows(gLo, gHi);
-    if (!alive) { gLo = ROWS; gHi = -1; }
-  }
-
-  /* ---------------- композит: запечённый снег + следы ---------------- */
-
-  function shade(y0, y1) {
-    if (y0 < bhz) y0 = bhz;
-    if (y1 > bh - 1) y1 = bh - 1;
-    var t0 = performance.now();
-    var u32 = data32;
-
-    for (var y = y0; y <= y1; y++) {
-      var ia0 = rowA[y], ib0 = rowB[y], fy = rowF[y];
-      var p = y * bw;
-      var i = y * bw;
-
-      for (var x = 0; x < bw; x++, p++, i++) {
-        var ca = colA[x], na = colN[x];
-        var a = field[ia0 + ca];
-        var b = field[ia0 + ca + na];
-        var c = field[ib0 + ca];
-        var d = field[ib0 + ca + na];
-
-        var sr = sR[i], sg = sG[i], sb = sB[i];
-
-        if ((a === 0) && (b === 0) && (c === 0) && (d === 0)) {
-          u32[p] = 0xff000000 | (sb << 16) | (sg << 8) | sr;
-          continue;
-        }
-
-        var fx = colF[x];
-        var il = rowA[y] + ca;
-        var ir = rowB[y] + ca;
-
-        /* билинейная интерполяция нормалей узлов — гладко по всей клетке */
-        var nxa = nX[il], nxb = nX[il + na], nxc = nX[ir], nxd = nX[ir + na];
-        var nza = nZ[il], nzb = nZ[il + na], nzc = nZ[ir], nzd = nZ[ir + na];
-        var nx = sNx[i] + (nxa + (nxb - nxa) * fx) * (1 - fy) + (nxc + (nxd - nxc) * fx) * fy;
-        var nz = sNz[i] + (nza + (nzb - nza) * fx) * (1 - fy) + (nzc + (nzd - nzc) * fx) * fy;
-        var invLen = 1 / Math.sqrt(nx * nx + 1 + nz * nz);
-        var diff = (nx * LX + LY + nz * LZ) * invLen;
-
-        var factor = (AMBIENT + DIFFUSE * diff) / (sDim[i] || 1);
-
-        var h = a + (b - a) * fx + (c - a) * fy + (a - b - c + d) * fx * fy;
-        var shadow = 0, frost = 0;
-
-        if (h < 0) {
-          shadow = -h * DENT_K;
-          if (shadow > 1) shadow = 1;
-          factor *= 1 - 0.16 * shadow;
-        } else if (h > 0) {
-          var rel = h * RIDGE_K;
-          if (rel > 1) rel = 1;
-          factor *= 1 + 0.14 * rel;
-          if (diff > 0) {
-            var s2 = diff * diff;
-            frost = rel * s2 * s2 * diff * 1.7;
-            if (frost > 1) frost = 1;
-          }
-        }
-
-        var cr = sr * factor;
-        var cg = sg * factor;
-        var cb = sb * factor;
-
-        if (shadow > 0) {
-          var sm = shadow * 0.7;
-          var dR = C_DENT[0] + (C_DENT_DEEP[0] - C_DENT[0]) * shadow;
-          var dG = C_DENT[1] + (C_DENT_DEEP[1] - C_DENT[1]) * shadow;
-          var dB = C_DENT[2] + (C_DENT_DEEP[2] - C_DENT[2]) * shadow;
-          cr += (dR - cr) * sm;
-          cg += (dG - cg) * sm;
-          cb += (dB - cb) * sm;
-        }
-        if (frost > 0) {
-          cr += (C_FROST[0] - cr) * frost;
-          cg += (C_FROST[1] - cg) * frost;
-          cb += (C_FROST[2] - cb) * frost;
-        }
-
-        cr = cr < 0 ? 0 : (cr > 255 ? 255 : cr | 0);
-        cg = cg < 0 ? 0 : (cg > 255 ? 255 : cg | 0);
-        cb = cb < 0 ? 0 : (cb > 255 ? 255 : cb | 0);
-
-        u32[p] = 0xff000000 | (cb << 16) | (cg << 8) | cr;
-      }
-    }
-
-    var ms = performance.now() - t0;
-    if (ms > peakShadeMs) peakShadeMs = ms;
-  }
-
-  /* нормали деформации в УЗЛАХ сетки: билинейные разности по пикселям давали
-     ромбовидную «гофру» с периодом клетки */
-  function updateNormals() {
-    if (gHi < gLo) return;
-    var r0 = Math.max(1, gLo - 1);
-    var r1 = Math.min(ROWS - 2, gHi + 1);
-    for (var r = r0; r <= r1; r++) {
-      var base = r * COLS;
-      var kx = 1 / (2 * CS[r] * SLOPE_K);
-      var kz = 1 / (2 * CD[r] * SLOPE_K);
-      for (var c = 1; c < COLS - 1; c++) {
-        var dhdc = (field[base + c + 1] - field[base + c - 1]) * 0.5;
-        var dhdr = (field[base + COLS + c] - field[base - COLS + c]) * 0.5;
-        nX[base + c] = -dhdc * kx;
-        nZ[base + c] = -dhdr * kz;
-      }
-    }
-  }
-
-  function flush() {
-    if (!dirty) return;
-    var y0 = dirtyLo, y1 = dirtyHi;
-    updateNormals();
-    shade(y0, y1);
-    octx.putImageData(imgData, 0, 0, 0, y0, bw, y1 - y0 + 1);
-    blitRange(y0, y1);
-    dirty = false;
-  }
-
-  /* ---------------- снегопад и искры ---------------- */
-
-  function buildFlakes() {
-    flakes.length = 0;
-    var total = Math.round(Math.min(320, Math.max(90, (W * H) / 6200)));
-    for (var i = 0; i < total; i++) {
-      var l = Math.random();
-      var layer = l < 0.44 ? 0 : (l < 0.76 ? 1 : 2);
-      var rnd = Math.random();
-      flakes.push({
-        x: Math.random() * W,
-        y: Math.random() * H,
-        layer: layer,
-        r: [0.55, 1.15, 2.0][layer] * (0.55 + rnd * 1.35),
-        vy: [15, 32, 58][layer] * (0.78 + rnd * 0.5),
-        sway: [6, 12, 22][layer],
-        sp: 0.5 + rnd * 0.9,
-        ph: Math.random() * Math.PI * 2
-      });
-    }
-  }
-
-  function buildSparkles() {
-    sparkles.length = 0;
-    var n = Math.round(Math.min(64, Math.max(16, (W * H) / 26000)));
-    for (var i = 0; i < n; i++) {
-      var t = Math.pow(Math.random(), 0.8);
-      sparkles.push({
-        x: Math.random() * W,
-        y: H * HORIZON + t * (H - H * HORIZON),
-        r: 0.5 + t * 1.2 + Math.random() * 0.5,
-        ph: Math.random() * Math.PI * 2,
-        sp: 0.5 + Math.random() * 1.6
-      });
-    }
-  }
-
-  function updateFlakes(dt) {
-    var wind = (12 + 10 * Math.sin(time * 0.11)) * PRESETS[level].wind;
-    for (var i = 0; i < flakes.length; i++) {
-      var f = flakes[i];
-      var depthK = f.layer === 0 ? 0.45 : (f.layer === 1 ? 0.85 : 1.3);
-      f.y += f.vy * dt;
-      f.x += (wind * depthK + Math.sin(time * f.sp + f.ph) * f.sway) * dt;
-      if (f.y > H + 8) { f.y = -8; f.x = Math.random() * W; }
-      if (f.x > W + 14) f.x -= W + 28;
-      if (f.x < -14) f.x += W + 28;
-    }
-  }
-
-  function drawFlakes() {
-    if (!sctx) return;
-    for (var layer = 0; layer < 3; layer++) {
-      sctx.beginPath();
-      for (var i = 0; i < flakes.length; i++) {
-        var f = flakes[i];
-        if (f.layer !== layer) continue;
-        sctx.moveTo(f.x + f.r, f.y);
-        sctx.arc(f.x, f.y, f.r, 0, 6.2832);
-      }
-      sctx.fillStyle = ['rgba(226,242,255,0.30)', 'rgba(232,246,255,0.5)', 'rgba(244,250,255,0.78)'][layer];
-      sctx.fill();
-    }
-  }
-
-  function drawSparkles() {
-    if (!sctx) return;
-    sctx.save();
-    sctx.fillStyle = 'rgba(250, 253, 255, 1)';
-    for (var i = 0; i < sparkles.length; i++) {
-      var s = sparkles[i];
-      var a = Math.sin(time * s.sp + s.ph);
-      a = a * a * a;
-      if (a < 0.03) continue;
-      sctx.globalAlpha = 0.6 * a;
-      sctx.beginPath();
-      sctx.arc(s.x, s.y, s.r, 0, 6.2832);
-      sctx.fill();
-    }
-    sctx.restore();
-  }
-
-  /* ---------------- отрисовка ---------------- */
-
-  /* блит только изменившейся полосы heightmap — кадр стоит почти ничего */
-  function blitRange(y0, y1) {
-    if (y0 < bhz) y0 = bhz;
-    if (y1 > bh - 1) y1 = bh - 1;
-    if (y1 < y0) return;
-
-    var sy = H * HORIZON;
-    var sh = H - sy;
-    var t0 = (y0 - bhz) / (bh - bhz);
-    var t1 = (y1 + 1 - bhz) / (bh - bhz);
-    var dy = Math.floor(sy + t0 * sh);
-    var dh = Math.ceil((t1 - t0) * sh) + 1;
-    if (dy + dh > H) dh = H - dy;
-
-    ctx.drawImage(off, 0, y0, bw, y1 - y0 + 1, 0, dy, W, dh);
-    ctx.drawImage(drifts, 0, Math.floor(t0 * drifts.height),
-      drifts.width, Math.max(1, Math.ceil((t1 - t0) * drifts.height)),
-      0, dy, W, dh);
-  }
-
-  function blitField() {
-    blitRange(bhz, bh - 1);
-  }
-
-  function drawSnow() {
-    if (!sctx) return;
-    sctx.clearRect(0, 0, W, H);
-    drawSparkles();
-    drawFlakes();
-  }
-
-  function drawStatic() {
-    blitField();
-    if (sctx) sctx.clearRect(0, 0, W, H);
-  }
-
-  /* ---------------- цикл ---------------- */
-
-  function frame(ts) {
-    raf = requestAnimationFrame(frame);
-
-    var dt = lastTs ? (ts - lastTs) / 1000 : 0.016;
-    lastTs = ts;
-    if (dt > 0.05) dt = 0.05;
-    if (dt <= 0) dt = 0.016;
-    time += dt;
-
-    fpsAcc += dt;
-    fpsFrames++;
-    if (fpsAcc >= 0.5) {
-      fps = fpsFrames / fpsAcc;
-      fpsAcc = 0;
-      fpsFrames = 0;
-    }
-
-    decay(dt);
-    updateFlakes(dt);
-
-    var idle = (time * 1000 - lastMove) > 420;
-    if (dirty) {
-      if (idle) {
-        idleSkip++;
-        if (idleSkip % 2 === 0) flush();
-      } else {
-        idleSkip = 0;
-        flush();
-      }
-    }
-
-    drawSnow();
+    buildSnow();
+    if (reduceMotion) drawSnow(0);
   }
 
   /* ---------------- ввод ---------------- */
@@ -769,34 +760,75 @@
     return !!(el && el.closest && el.closest('a, button, input, select, textarea'));
   }
 
-  function onPointer(e) {
-    if (isInteractive(e.target)) { pointer.active = false; return; }
+  function stampScreen(x, y) {
+    var hz = H * HORIZON;
+    if (y < hz + 3 || y > H) return;
+    var bx = x / W;
+    var by = (y - hz) / (H - hz);
+    if (by < 0 || by > 1) return;
+    stamp(bx * (COLS - 1), by * (ROWS - 1));
+  }
 
+  function onPointer(e) {
+    dbg.events++;
+    if (isInteractive(e.target)) { pointer.active = false; dbg.skipped++; return; }
     var rect = hero.getBoundingClientRect();
     var x = e.clientX - rect.left;
     var y = e.clientY - rect.top;
-    var hz = H * HORIZON;
-    if (y < hz + 4 || y > H) { pointer.active = false; return; }
 
     if (pointer.active) {
-      var dx = x - pointer.x;
-      var dy = y - pointer.y;
+      var dx = x - pointer.x, dy = y - pointer.y;
       var dist = Math.sqrt(dx * dx + dy * dy);
       var steps = Math.min(48, Math.max(1, Math.round(dist / 5)));
       for (var i = 1; i <= steps; i++) {
         stampScreen(pointer.x + (dx * i) / steps, pointer.y + (dy * i) / steps);
       }
+      dbg.stamps += steps;
+      windX += dx * 6;
+      if (windX > 90) windX = 90;
+      if (windX < -90) windX = -90;
     } else {
       stampScreen(x, y);
+      dbg.stamps += 1;
     }
 
-    pointer.x = x;
-    pointer.y = y;
-    pointer.active = true;
-    lastMove = time * 1000;
+    pointer.x = x; pointer.y = y; pointer.active = true;
+    lastMove = time;
   }
 
   function onLeave() { pointer.active = false; }
+
+  /* ---------------- цикл ---------------- */
+
+  function frame(ts) {
+    raf = requestAnimationFrame(frame);
+    var dt = lastTs ? (ts - lastTs) / 1000 : 0.016;
+    lastTs = ts;
+    if (dt > 0.05) dt = 0.05;
+    if (dt <= 0) dt = 0.016;
+    time += dt;
+
+    fpsAcc += dt; fpsFrames++;
+    if (fpsAcc >= 0.5) { fps = fpsFrames / fpsAcc; fpsAcc = 0; fpsFrames = 0; }
+
+    stepSim(dt);
+    simTime += dt; frameCount++;
+    drawSnow(dt);
+
+    if (dirty) {
+      var t0 = performance.now();
+      if (glReady) {
+        uploadDeform(dirtyLo, dirtyHi);
+        renderGL();
+      } else if (fb) {
+        fallbackDraw(false);
+      }
+      var ms = performance.now() - t0;
+      if (ms > peakShadeMs) peakShadeMs = ms;
+      avgShadeMs = avgShadeMs ? avgShadeMs * 0.9 + ms * 0.1 : ms;
+      dirty = false;
+    }
+  }
 
   /* ---------------- события ---------------- */
 
@@ -805,22 +837,13 @@
   hero.addEventListener('pointerleave', onLeave, { passive: true });
   hero.addEventListener('pointercancel', onLeave, { passive: true });
 
-  window.addEventListener('snowdepth', function (e) {
-    var next = e.detail && e.detail.level;
-    if (PRESETS[next]) level = next;
-  });
-
-  var resizeTimer = 0;
+  var rt = 0;
   function onResize() {
-    clearTimeout(resizeTimer);
-    resizeTimer = setTimeout(resize, 140);
+    clearTimeout(rt);
+    rt = setTimeout(resize, 140);
   }
-
-  if ('ResizeObserver' in window) {
-    new ResizeObserver(onResize).observe(hero);
-  } else {
-    window.addEventListener('resize', onResize);
-  }
+  if ('ResizeObserver' in window) new ResizeObserver(onResize).observe(hero);
+  else window.addEventListener('resize', onResize);
 
   document.addEventListener('visibilitychange', function () {
     if (document.hidden) {
@@ -833,75 +856,100 @@
 
   /* ---------------- запуск ---------------- */
 
+  buildRows();
+  buildDunes();
+
+  if (forceNoGL || !initGL()) initFallback();
+
   resize();
 
   if (!reduceMotion) raf = requestAnimationFrame(frame);
 
   if (debug) {
     window.__snowHero = {
-      preset: function (name) { if (PRESETS[name]) level = name; return level; },
+      mode: function () { return glReady ? (isGL2 ? 'webgl2' : 'webgl1') : 'canvas2d'; },
+      preset: function (n) { if (PRESETS[n]) level = n; return level; },
       stampAt: function (x, y) { stampScreen(x, y); },
-      resetPeak: function () { peakShadeMs = 0; return 'ok'; },
-      bench: function (runs) {
-        runs = runs || 5;
-        var t0 = performance.now();
-        for (var k = 0; k < runs; k++) shade(bhz, bh - 1);
-        return Math.round(((performance.now() - t0) / runs) * 100) / 100;
-      },
-      probe: function () {
-        var mn = 9, mx = -9, sum = 0, n = 0;
-        for (var i = 0; i < dune.length; i++) {
-          var v = dune[i];
+      resetPeak: function () { peakShadeMs = 0; avgShadeMs = 0; return 'ok'; },
+      rowStats: function (g) {
+        var base = g * COLS, mn = 9, mx = -9, nz = 0, sum = 0;
+        for (var c = 0; c < COLS; c++) {
+          var v = ht[base + c];
           if (v < mn) mn = v;
           if (v > mx) mx = v;
-          sum += v; n++;
+          if (v !== 0) { nz++; sum += Math.abs(v); }
         }
-        var out = { duneMin: mn, duneMax: mx, duneMean: sum / n };
-        var gr = Math.round(ROWS * 0.9);
-        var dm = 0, dm2 = 0, kk = 0;
-        for (var c2 = 10; c2 < COLS - 10; c2++) { var vv = dune[gr * COLS + c2]; dm += vv; dm2 += vv * vv; kk++; }
-        dm /= kk; dm2 /= kk;
-        out.duneRowStd = Math.sqrt(dm2 - dm * dm);
-        var ny = Math.round(bhz + 0.85 * (bh - bhz));
-        var nm = 0, nm2 = 0, k3 = 0;
-        for (var x3 = 40; x3 < bw - 40; x3 += 3) { var q = sNx[ny * bw + x3]; nm += q; nm2 += q * q; k3++; }
-        nm /= k3; nm2 /= k3;
-        out.sNxStd = Math.sqrt(nm2 - nm * nm);
-        out.sNxMean = nm;
-        /* разброс яркости в запечённом слое на трёх полосах */
-        var bands = [0.3, 0.55, 0.85];
-        out.lum = bands.map(function (t) {
-          var y = Math.round(bhz + t * (bh - bhz));
-          var m = 0, m2 = 0, k = 0;
-          for (var x = 40; x < bw - 40; x += 3) {
-            var v2 = sR[y * bw + x];
-            m += v2; m2 += v2 * v2; k++;
-          }
-          m /= k; m2 /= k;
-          return { t: t, mean: Math.round(m * 10) / 10, std: Math.round(Math.sqrt(m2 - m * m) * 100) / 100 };
-        });
+        return { row: g, min: Math.round(mn * 1e4) / 1e4, max: Math.round(mx * 1e4) / 1e4, nonZero: nz, sumAbs: Math.round(sum * 1e4) / 1e4 };
+      },
+      reupload: function (a, b) {
+        if (typeof a === 'number') uploadDeform(a, b);
+        else uploadDeform(0, ROWS - 1);
+        renderGL();
+        return 'ok';
+      },
+      paint: function (r0, r1, c0, c1, v) {
+        for (var r = r0; r <= r1; r++) for (var c = c0; c <= c1; c++) ht[r * COLS + c] = v;
+        return 'painted';
+      },
+      freeze: function (on) { frozen = !!on; return frozen; },
+      debugStep: function (dt, n) {
+        for (var i = 0; i < n; i++) stepSim(dt);
+        return JSON.stringify({ maxDent: this.stats().maxDent, sum: this.stats().sumAbs });
+      },
+      fbInfo: function () {
+        if (!fb) return 'no fb';
+        var mid = Math.floor(fb.bh * 0.8) * fb.bw + 10;
+        return JSON.stringify({ bw: fb.bw, bh: fb.bh, hz: fb.hz,
+          sR: fb.sR ? fb.sR[mid] : 'null', u32: fb.u32 ? (fb.u32[mid] >>> 0).toString(16) : 'null',
+          img: fb.img ? fb.img.width + 'x' + fb.img.height : 'null',
+          Z100: Z[100], CS100: CS[100], dune100: dune[100 * COLS + 50],
+          sNx: fb.sNx ? fb.sNx[mid] : 'null', sDim: fb.sDim ? fb.sDim[mid] : 'null' });
+      },
+      cells: function (g, c0, c1) {
+        var out = [];
+        for (var c = c0; c <= c1; c += 2) out.push(Math.round(ht[g * COLS + c] * 1000));
+        return out.join(',');
+      },
+      slice: function (g) {
+        var out = [];
+        for (var c = 0; c < COLS; c += 8) out.push(Math.round(ht[g * COLS + c] * 1000));
         return out;
       },
+      paintTest: function () {
+        ht.fill(0);
+        for (var r = 70; r <= 90; r++) {
+          for (var c = 40; c < 200; c++) ht[r * COLS + c] = -0.05;
+        }
+        gLo = 68; gHi = 92;
+        uploadDeform(0, ROWS - 1);
+        renderGL();
+        return 'painted';
+      },
+      showH: function (on) { gl.uniform1f(uniforms.uShowH, on ? 1 : 0); renderGL(); return !!on; },
       stats: function () {
         var maxDent = 0, maxRidge = 0, sum = 0, nonZero = 0;
-        for (var i = 0; i < field.length; i++) {
-          var v = field[i];
+        for (var i = 0; i < ht.length; i++) {
+          var v = ht[i];
           if (v < maxDent) maxDent = v;
           if (v > maxRidge) maxRidge = v;
           if (v !== 0) { nonZero++; sum += Math.abs(v); }
         }
         return {
-          level: level,
+          mode: glReady ? (isGL2 ? 'webgl2' : 'webgl1') : 'canvas2d',
           fps: Math.round(fps * 10) / 10,
-          peakShadeMs: Math.round(peakShadeMs * 10) / 10,
+          frameCostMs: Math.round((avgShadeMs || 0) * 100) / 100,
+          peakCostMs: Math.round(peakShadeMs * 100) / 100,
           nonZeroCells: nonZero,
           maxDent: Math.round(maxDent * 10000) / 10000,
           maxRidge: Math.round(maxRidge * 10000) / 10000,
           sumAbs: Math.round(sum * 10000) / 10000,
+          simTime: Math.round(simTime * 100) / 100,
+          frames: frameCount,
           band: [gLo, gHi],
-          buffer: [bw, bh, bhz],
           view: [W, H, Math.round(DPR * 100) / 100],
-          flakes: flakes.length
+          grid: [COLS, ROWS],
+          flakes: flakes.length,
+          dbg: { events: dbg.events, stamps: dbg.stamps, skipped: dbg.skipped, writes: dbg.writes, gc: [Math.round(dbg.gcMin), Math.round(dbg.gcMax)] }
         };
       }
     };
