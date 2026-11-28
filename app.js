@@ -67,9 +67,9 @@
     var saved = null;
     try { saved = localStorage.getItem('ds-lang'); } catch (e) {}
     if (saved && I18N[saved]) return saved;
+    /* первый экран всегда RU (ТЗ этапа 1); выбор языка запоминается */
     var nav = (navigator.language || 'ru').slice(0, 2).toLowerCase();
     if (nav === 'uk') return 'ua';
-    if (I18N[nav]) return nav;
     return 'ru';
   }
 

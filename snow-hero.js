@@ -38,7 +38,7 @@
 
   var SLOPE_K = 0.65;     // крутизна рельефа в нормалях
   var DUNE_GAIN = 1.85;   // усиление статичных дюн (только для нормалей)
-  var DENT_K = 30;        // тень внутри следа
+  var DENT_K = 34;        // тень внутри следа
   var RIDGE_K = 30;       // блик на валике
   var AMBIENT = 0.66;
   var DIFFUSE = 0.42;
@@ -68,6 +68,8 @@
 
   var field = new Float32Array(COLS * ROWS);     // деформация, мировые единицы
   var dune = new Float32Array(COLS * ROWS);      // запечённый рельеф
+  var nX = new Float32Array(COLS * ROWS);        // нормаль деформации по X (узлы)
+  var nZ = new Float32Array(COLS * ROWS);        // нормаль деформации по Z (узлы)
 
   var Z = new Float32Array(ROWS);
   var CS = new Float32Array(ROWS);               // ширина ячейки в мире
@@ -414,9 +416,9 @@
     var by = bhz + ((y - hz) / (H - hz)) * (bh - bhz);
     if (by < bhz || by > bh - 1) return;
 
-    var gc = (bx / bw) * (COLS - 1) + (Math.random() - 0.5) * 0.5;
-    var gr = ((by - bhz) / (bh - bhz)) * (ROWS - 1) + (Math.random() - 0.5) * 0.5;
-    stamp(gc, gr, 0.72 + Math.random() * 0.55);
+    var gc = (bx / bw) * (COLS - 1) + (Math.random() - 0.5) * 0.12;
+    var gr = ((by - bhz) / (bh - bhz)) * (ROWS - 1) + (Math.random() - 0.5) * 0.12;
+    stamp(gc, gr, 0.96 + Math.random() * 0.08);
   }
 
   function stamp(gc, gr, mul) {
@@ -441,13 +443,17 @@
         if (d2 > 2.7) continue;
         var v = field[base + i];
         if (d2 < 1) {
-          /* мягкая вмятина: гладкий профиль без ступеньки на кромке */
-          v -= cfg.d * mul * Math.pow(1 - d2, 1.5);
+          /* вмятина: максимум по штампам, иначе перекрытия дают «гофру» */
+          var dent = cfg.d * mul * Math.pow(1 - d2, 1.5);
+          if (v > -dent) v = -dent;
         } else if (d2 < 4.2) {
           /* валик вытесненного снега по внешнему краю */
           var k = Math.sqrt(d2);
-          var g = 1 - Math.abs(k - 1.6) / 1.05;
-          if (g > 0) v += cfg.lift * mul * Math.pow(g, 1.5);
+          /* валик — гладкий гауссов валок вокруг вмятины, набирается как
+             максимум (перекрывающиеся штампы не суммируются в «бусины») */
+          var gk = (k - 1.5) * 1.7;
+          var ridge = cfg.lift * mul * Math.exp(-gk * gk);
+          if (v < ridge) v = ridge;
         }
         field[base + i] = clampH(v);
       }
@@ -492,8 +498,6 @@
 
     for (var y = y0; y <= y1; y++) {
       var ia0 = rowA[y], ib0 = rowB[y], fy = rowF[y];
-      var invCw = 1 / rowW[y];
-      var invCd = 1 / rowD[y];
       var p = y * bw;
       var i = y * bw;
 
@@ -512,11 +516,14 @@
         }
 
         var fx = colF[x];
-        var dhdc = (b - a) * (1 - fy) + (d - c) * fy;
-        var dhdr = (c - a) * (1 - fx) + (d - b) * fx;
+        var il = rowA[y] + ca;
+        var ir = rowB[y] + ca;
 
-        var nx = sNx[i] - dhdc * invCw;
-        var nz = sNz[i] - dhdr * invCd;
+        /* билинейная интерполяция нормалей узлов — гладко по всей клетке */
+        var nxa = nX[il], nxb = nX[il + na], nxc = nX[ir], nxd = nX[ir + na];
+        var nza = nZ[il], nzb = nZ[il + na], nzc = nZ[ir], nzd = nZ[ir + na];
+        var nx = sNx[i] + (nxa + (nxb - nxa) * fx) * (1 - fy) + (nxc + (nxd - nxc) * fx) * fy;
+        var nz = sNz[i] + (nza + (nzb - nza) * fx) * (1 - fy) + (nzc + (nzd - nzc) * fx) * fy;
         var invLen = 1 / Math.sqrt(nx * nx + 1 + nz * nz);
         var diff = (nx * LX + LY + nz * LZ) * invLen;
 
@@ -545,7 +552,7 @@
         var cb = sb * factor;
 
         if (shadow > 0) {
-          var sm = shadow * 0.62;
+          var sm = shadow * 0.7;
           var dR = C_DENT[0] + (C_DENT_DEEP[0] - C_DENT[0]) * shadow;
           var dG = C_DENT[1] + (C_DENT_DEEP[1] - C_DENT[1]) * shadow;
           var dB = C_DENT[2] + (C_DENT_DEEP[2] - C_DENT[2]) * shadow;
@@ -571,9 +578,29 @@
     if (ms > peakShadeMs) peakShadeMs = ms;
   }
 
+  /* нормали деформации в УЗЛАХ сетки: билинейные разности по пикселям давали
+     ромбовидную «гофру» с периодом клетки */
+  function updateNormals() {
+    if (gHi < gLo) return;
+    var r0 = Math.max(1, gLo - 1);
+    var r1 = Math.min(ROWS - 2, gHi + 1);
+    for (var r = r0; r <= r1; r++) {
+      var base = r * COLS;
+      var kx = 1 / (2 * CS[r] * SLOPE_K);
+      var kz = 1 / (2 * CD[r] * SLOPE_K);
+      for (var c = 1; c < COLS - 1; c++) {
+        var dhdc = (field[base + c + 1] - field[base + c - 1]) * 0.5;
+        var dhdr = (field[base + COLS + c] - field[base - COLS + c]) * 0.5;
+        nX[base + c] = -dhdc * kx;
+        nZ[base + c] = -dhdr * kz;
+      }
+    }
+  }
+
   function flush() {
     if (!dirty) return;
     var y0 = dirtyLo, y1 = dirtyHi;
+    updateNormals();
     shade(y0, y1);
     octx.putImageData(imgData, 0, 0, 0, y0, bw, y1 - y0 + 1);
     blitRange(y0, y1);
@@ -755,7 +782,7 @@
       var dx = x - pointer.x;
       var dy = y - pointer.y;
       var dist = Math.sqrt(dx * dx + dy * dy);
-      var steps = Math.min(10, Math.max(1, Math.round(dist / 9)));
+      var steps = Math.min(48, Math.max(1, Math.round(dist / 5)));
       for (var i = 1; i <= steps; i++) {
         stampScreen(pointer.x + (dx * i) / steps, pointer.y + (dy * i) / steps);
       }
