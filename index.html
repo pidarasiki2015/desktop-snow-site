@@ -2,198 +2,148 @@
 <html lang="ru">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Desktop Snow — Новый год уже здесь</title>
-<meta name="description" content="Живой снег на каждом окне Windows 10/11: попиксельная привязка к рамкам, снеговики, ёлки, поезд и пауза за 0 мс в играх.">
-<meta name="theme-color" content="#070709">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Desktop Snow — живой снег на рабочем столе</title>
+<meta name="description" content="Живой снег на каждом окне Windows 10/11: снег оседает на рамках, следы остаются на сугробах, снеговики, ёлки и поезд. Нативный C++, портативный ZIP без установки.">
+<meta name="theme-color" content="#03070e">
 <link rel="icon" href="favicon.ico">
+
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Desktop Snow">
+<meta property="og:title" content="Desktop Snow — живой снег на рабочем столе">
+<meta property="og:description" content="Снег оседает на рамках каждого окна, под курсором остаются следы, а сугробы заметает за несколько секунд. Windows 10/11, нативный C++, портативный ZIP.">
+<meta property="og:url" content="https://pidarasiki2015.github.io/desktop-snow-site/">
+<meta property="og:image" content="https://pidarasiki2015.github.io/desktop-snow-site/screenshots/settings-snow.png">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Desktop Snow — живой снег на рабочем столе">
+<meta name="twitter:description" content="Снег на рамках окон, следы под курсором, снеговики и поезд. Windows 10/11, нативный C++, портативный ZIP.">
+<meta name="twitter:image" content="https://pidarasiki2015.github.io/desktop-snow-site/screenshots/settings-snow.png">
+<link rel="canonical" href="https://pidarasiki2015.github.io/desktop-snow-site/">
+
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="style.css?v=4">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap">
+<link rel="stylesheet" href="style.css?v=9">
 </head>
 <body>
 
-<a class="skip" href="#main">К содержимому</a>
-
-<canvas id="snow" aria-hidden="true"></canvas>
-<div class="aurora" aria-hidden="true"><i class="a1"></i><i class="a2"></i></div>
+<a class="skip" href="#details">К содержимому</a>
 
 <header class="nav" id="nav">
   <div class="nav-in">
     <a class="logo" href="#top" aria-label="Desktop Snow — наверх">
-      <svg class="logo-mark" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2v20M2 12h20M4.93 4.93l14.14 14.14M19.07 4.93L4.93 19.07" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+      <svg class="flake" viewBox="0 0 24 24" aria-hidden="true">
+        <defs>
+          <g id="arm" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round">
+            <path d="M12 12V2.9"/>
+            <path d="M12 5.1 9.9 3M12 5.1 14.1 3"/>
+            <path d="M12 7.9 10.4 6.3M12 7.9l1.6-1.6"/>
+          </g>
+        </defs>
+        <use href="#arm"/>
+        <use href="#arm" transform="rotate(60 12 12)"/>
+        <use href="#arm" transform="rotate(120 12 12)"/>
+        <use href="#arm" transform="rotate(180 12 12)"/>
+        <use href="#arm" transform="rotate(240 12 12)"/>
+        <use href="#arm" transform="rotate(300 12 12)"/>
+      </svg>
       <span>Desktop Snow</span>
     </a>
+
     <nav class="nav-links" aria-label="Основное меню">
-      <a href="#features" data-i18n="nav.features">Возможности</a>
-      <a href="#interface" data-i18n="nav.interface">Интерфейс</a>
+      <a href="#features" data-i18n="nav.about">О программе</a>
+      <a href="https://github.com/pusdy40k1337/desktop-snow" target="_blank" rel="noopener">GitHub</a>
     </nav>
+
     <div class="nav-right">
       <div class="lang" role="group" aria-label="Язык / Language">
         <button class="lang-btn" type="button" data-setlang="ru" aria-pressed="true">RU</button>
         <button class="lang-btn" type="button" data-setlang="ua" aria-pressed="false">UA</button>
         <button class="lang-btn" type="button" data-setlang="en" aria-pressed="false">EN</button>
       </div>
-      <a class="btn btn-primary btn-nav" href="https://github.com/pusdy40k1337/desktop-snow/releases/latest/download/DesktopSnow.exe" rel="noopener" data-i18n="nav.download">Скачать</a>
+      <a class="btn-glass" href="#download" data-i18n="nav.download">Скачать</a>
     </div>
   </div>
 </header>
 
 <main id="main">
 
-  <section class="hero container" id="top">
-    <div class="badge rv"><span class="live-dot" aria-hidden="true"></span><span data-i18n="hero.badge">Windows 10 / 11 · Бесплатно</span></div>
-    <h1 class="h1" id="h1">
-      <span class="line" data-i18n="hero.h1a">Новый год уже здесь.</span>
-      <span class="line" data-i18n="hero.h1b">Прямо на&nbsp;твоём рабочем&nbsp;столе.</span>
-    </h1>
-    <p class="lead rv" data-i18n="hero.lead">Живой снег на каждом окне, интерактивные снеговики, поезд с подарками и мгновенная пауза в играх. Нативно для Windows 10 и&nbsp;11.</p>
-    <div class="hero-ctas rv">
-      <span class="magnet-wrap">
-        <a class="btn btn-primary magnet" href="https://github.com/pusdy40k1337/desktop-snow/releases/latest/download/DesktopSnow.exe" rel="noopener">
-          <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m0 0l-4.5-4.5M12 15l4.5-4.5M4 20h16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
-          <span data-i18n="hero.cta">Скачать .exe</span>
-        </a>
-      </span>
-      <a class="btn btn-ghost" href="https://github.com/pusdy40k1337/desktop-snow/releases/latest/download/DesktopSnow-portable.zip" rel="noopener">
-        <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 7l1.4 12.3A1.6 1.6 0 0 0 7 21h10a1.6 1.6 0 0 0 1.6-1.7L20 7M9 7V4h6v3M12 11v6m0 0l-2-2m2 2l2-2" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
-        <span data-i18n="hero.portable">Портативная версия</span>
-      </a>
-      <a class="btn btn-ghost" href="https://github.com/pusdy40k1337/desktop-snow" target="_blank" rel="noopener" data-i18n="hero.ghost">GitHub</a>
-    </div>
-    <p class="techline rv" data-i18n="hero.tech">Бесплатно • C++ &amp; Direct2D • &lt; 1 МБ • 30–144 FPS • Без установки</p>
+  <section class="hero" id="top">
+    <canvas class="hero-canvas" id="snowfield" aria-hidden="true"></canvas>
+    <canvas class="hero-canvas hero-snowfall" id="snowfall" aria-hidden="true"></canvas>
+    <div class="hero-grain" aria-hidden="true"></div>
 
-    <div class="snowctl rv" role="group" aria-label="Цвет снега">
-      <span class="snowctl-label" data-i18n="hero.snowlabel">Цвет снега</span>
-      <button class="swatch" type="button" data-snow="1" style="--c:var(--snow-1)" aria-pressed="true" aria-label="Белый"></button>
-      <button class="swatch" type="button" data-snow="2" style="--c:var(--snow-2)" aria-pressed="false" aria-label="Ледяной синий"></button>
-      <button class="swatch" type="button" data-snow="3" style="--c:var(--snow-3)" aria-pressed="false" aria-label="Тёплое золото"></button>
-      <button class="swatch" type="button" data-snow="4" style="--c:var(--snow-4)" aria-pressed="false" aria-label="Нежно-розовый"></button>
-      <span class="snowctl-hint" data-i18n="hero.hint">Ctrl+Alt+S — снег вкл/выкл</span>
-    </div>
-
-    <div class="showcase glowwrap rv" id="showcase">
-      <div class="stage" id="stage">
-        <canvas class="drift" id="drift" aria-hidden="true"></canvas>
-        <figure class="shot-frame" id="heroFrame">
-          <img src="screenshots/settings-snow.png" width="977" height="725" alt="Desktop Snow — окно настроек, вкладка «Снег»" decoding="async" draggable="false">
-        </figure>
-      </div>
-      <div class="showcase-ctl">
-        <p class="shot-drift-hint" data-i18n="hero.driftHint">Кликни, потяни или нажми «Потрясти» — сугроб разлетится.</p>
-        <button class="btn btn-ghost btn-shake" id="shakeBtn" type="button" data-i18n="hero.shake">Потрясти</button>
-      </div>
-    </div>
-  </section>
-
-  <section class="features container" id="features">
-    <div class="sec-head">
-      <span class="eyebrow rv" data-i18n="feat.eyebrow">Возможности</span>
-      <h2 class="h2 rv" data-i18n="feat.title">Каждая деталь — про&nbsp;зиму</h2>
-    </div>
-    <div class="bento">
-      <article class="card w7 spot rv">
-        <span class="eyebrow" data-i18n="feat.dwm.e">DWM</span>
-        <h3 data-i18n="feat.dwm.t">Попиксельная привязка</h3>
-        <p data-i18n="feat.dwm.d">Снег лежит ровно на верхней рамке каждого окна и живёт по законам Windows:</p>
-        <ul class="mini">
-          <li data-i18n="feat.dwm.l1">едет за окном пиксель-в-пиксель</li>
-          <li data-i18n="feat.dwm.l2">разлетается при резком рывке</li>
-          <li data-i18n="feat.dwm.l3">осыпается при сворачивании</li>
-        </ul>
-        <p class="small">Desktop Window Manager • Windows 10/11</p>
-      </article>
-      <article class="card w5 spot rv">
-        <span class="eyebrow" data-i18n="feat.pause.e">Умная пауза</span>
-        <div class="bigzero" aria-hidden="true"><span>0</span><em data-i18n="feat.pause.unit">мс</em></div>
-        <h3 data-i18n="feat.pause.t">Пауза за 0&nbsp;мс</h3>
-        <p data-i18n="feat.pause.d">Мгновенно исчезает в играх, на YouTube во&nbsp;весь экран и во&nbsp;время выделения области скриншота.</p>
-        <div class="chips"><span class="chip">Lightshot</span><span class="chip">ShareX</span><span class="chip" data-i18n="feat.pause.c3">«Ножницы»</span></div>
-      </article>
-      <article class="card w5 spot rv">
-        <span class="eyebrow" data-i18n="feat.world.e">Живой мир</span>
-        <h3 data-i18n="feat.world.t">Снеговики, ёлки и&nbsp;поезд</h3>
-        <p data-i18n="feat.world.d">Живой мир поверх рабочего стола: Санта, йети и&nbsp;поезд с&nbsp;подарками сбивает снеговиков на&nbsp;своём пути — и&nbsp;они собираются обратно.</p>
-        <ul class="mini">
-          <li data-i18n="feat.world.l1">снеговики лепятся зажатием ЛКМ</li>
-          <li data-i18n="feat.world.l2">до&nbsp;3&nbsp;ёлок в&nbsp;4&nbsp;темах оформления</li>
-          <li data-i18n="feat.world.l3">поезд с&nbsp;подарками и&nbsp;Санта в&nbsp;гостях</li>
-        </ul>
-      </article>
-      <article class="card w7 spot rv">
-        <span class="eyebrow" data-i18n="feat.keys.e">Хоткеи</span>
-        <h3 data-i18n="feat.keys.t">Управление из&nbsp;любого приложения</h3>
-        <div class="keyrow">
-          <span class="keyrow-caption" data-i18n="feat.keys.c1">Снег вкл/выкл</span>
-          <span class="keys"><kbd class="kbd">Ctrl</kbd><span class="kbd-plus">+</span><kbd class="kbd">Alt</kbd><span class="kbd-plus">+</span><kbd class="kbd">S</kbd></span>
+    <div class="hero-inner">
+      <div class="hero-stack">
+        <div class="emblem" aria-hidden="true">
+          <svg viewBox="0 0 24 24">
+            <defs>
+              <g id="arm-big" fill="none" stroke="currentColor" stroke-width="1.1" stroke-linecap="round">
+                <path d="M12 12V1.9"/>
+                <path d="M12 4.6 9.6 2.2M12 4.6l2.4-2.4"/>
+                <path d="M12 7.6 10.2 5.8M12 7.6l1.8-1.8"/>
+              </g>
+            </defs>
+            <use href="#arm-big"/>
+            <use href="#arm-big" transform="rotate(60 12 12)"/>
+            <use href="#arm-big" transform="rotate(120 12 12)"/>
+            <use href="#arm-big" transform="rotate(180 12 12)"/>
+            <use href="#arm-big" transform="rotate(240 12 12)"/>
+            <use href="#arm-big" transform="rotate(300 12 12)"/>
+          </svg>
         </div>
-        <div class="keyrow">
-          <span class="keyrow-caption" data-i18n="feat.keys.c2">Украсить сейчас</span>
-          <span class="keys"><kbd class="kbd">Ctrl</kbd><span class="kbd-plus">+</span><kbd class="kbd">Alt</kbd><span class="kbd-plus">+</span><kbd class="kbd">D</kbd></span>
+
+        <h1 class="h1" data-i18n="hero.h1">Живой снег на&nbsp;вашем рабочем столе</h1>
+
+        <div class="capsule">
+          <span class="capsule-text" data-i18n="hero.spec">Windows 10/11 • Portable ZIP • Нативный C++</span>
+          <a class="btn-cta" href="#download" data-i18n="hero.cta">Скачать</a>
         </div>
-        <p class="small" data-i18n="feat.keys.d">Работают глобально — даже когда окно приложения свёрнуто.</p>
-      </article>
-    </div>
-  </section>
 
-  <section class="interface container" id="interface">
-    <div class="sec-head">
-      <span class="eyebrow rv" data-i18n="ui.eyebrow">Интерфейс</span>
-      <h2 class="h2 rv" data-i18n="ui.title">Настройки в&nbsp;стиле Windows&nbsp;11</h2>
-      <p class="sec-lead rv" data-i18n="ui.lead">Родные окна приложения: слайдеры, темы, цвета. Никаких макетов — только реальные скриншоты.</p>
-    </div>
-    <div class="tabs-wrap rv">
-      <div class="tabs" role="tablist" aria-label="Вкладки настроек">
-        <button class="tab" type="button" role="tab" aria-selected="true" aria-controls="shots" data-tab="0" data-i18n="ui.tab1">Общие</button>
-        <button class="tab" type="button" role="tab" aria-selected="false" aria-controls="shots" data-tab="1" data-i18n="ui.tab2">Снег</button>
-        <button class="tab" type="button" role="tab" aria-selected="false" aria-controls="shots" data-tab="2" data-i18n="ui.tab3">Украшения</button>
+        <div class="pills">
+          <button class="pill" type="button" id="depthPill" aria-live="polite">
+            <svg class="pill-i" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M3 8h11a3 3 0 1 0-3-3"/><path d="M3 12.5h15a3 3 0 1 1-3 3"/><path d="M3 17h7"/>
+            </svg>
+            <span class="pill-label" data-i18n="hero.depth">Ветер и глубина:</span>
+            <span class="pill-value" id="depthValue" data-i18n="depth.medium">Средняя</span>
+          </button>
+
+          <button class="pill" type="button" id="macPill" aria-label="Версия для macOS — в разработке">
+            <svg class="pill-i" viewBox="0 0 24 24" aria-hidden="true" fill="currentColor">
+              <path d="M16.36 12.79c-.02-2.02 1.65-2.99 1.72-3.04-.94-1.37-2.4-1.56-2.92-1.58-1.24-.13-2.42.73-3.05.73-.63 0-1.6-.71-2.63-.69-1.35.02-2.6.78-3.3 1.99-1.4 2.44-.36 6.06 1.01 8.04.67.97 1.47 2.06 2.52 2.02 1.01-.04 1.39-.65 2.61-.65 1.22 0 1.56.65 2.63.63 1.09-.02 1.78-.99 2.45-1.96.77-1.12 1.09-2.2 1.11-2.26-.02-.01-2.13-.82-2.15-3.23ZM14.3 6.62c.56-.68.94-1.63.84-2.57-.81.03-1.79.54-2.37 1.22-.52.6-.98 1.56-.86 2.48.9.07 1.83-.46 2.39-1.13Z"/>
+            </svg>
+            <span data-i18n="hero.mac">Версия для macOS</span>
+          </button>
+        </div>
       </div>
     </div>
-    <div class="shots-wrap glowwrap rv">
-      <div class="shot-frame big" id="shots" role="tabpanel">
-        <img class="shot" src="screenshots/settings-general.png" width="972" height="724" alt="Desktop Snow — вкладка «Общие»" data-idx="0" decoding="async">
-        <img class="shot" src="screenshots/settings-snow.png" width="977" height="725" alt="Desktop Snow — вкладка «Снег»" data-idx="1" hidden decoding="async">
-        <img class="shot" src="screenshots/settings-decor.png" width="983" height="718" alt="Desktop Snow — вкладка «Украшения»" data-idx="2" hidden decoding="async">
-      </div>
-    </div>
-    <p class="ui-caption" id="uiCaption" data-i18n="ui.c1">Запуск, хоткеи, язык</p>
+
+    <button class="hero-scroll" type="button" id="scrollHint">
+      <span data-i18n="hero.scroll">Листайте вниз: обзор и загрузка</span>
+      <svg class="scroll-arrow" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14m0 0-5-5m5 5 5-5"/></svg>
+    </button>
   </section>
 
-  <section class="cta container">
-    <div class="cta-card glowwrap rv">
-      <h2 class="h2" data-i18n="cta.title">Готов к&nbsp;Новому&nbsp;году?</h2>
-      <p data-i18n="cta.text">Скачай, распакуй, запусти DesktopSnow.exe — снег пойдёт через секунду.</p>
-      <span class="magnet-wrap">
-        <a class="btn btn-primary magnet" href="https://github.com/pusdy40k1337/desktop-snow/releases/latest/download/DesktopSnow.exe" rel="noopener" data-i18n="cta.btn">Скачать .exe</a>
-      </span>
-      <span class="magnet-wrap">
-        <a class="btn btn-ghost" href="https://github.com/pusdy40k1337/desktop-snow/releases/latest/download/DesktopSnow-portable.zip" rel="noopener" data-i18n="cta.portable">Портативная версия</a>
-      </span>
-      <p class="techline" data-i18n="cta.note">Портативно · Без установки · Windows 10/11</p>
+  <section class="details" id="details">
+    <span class="anchor" id="features" aria-hidden="true"></span>
+    <span class="anchor" id="download" aria-hidden="true"></span>
+    <div class="details-in">
+      <div class="stub">
+        <span class="eyebrow" data-i18n="details.eyebrow">Этап 2</span>
+        <h2 class="h2" data-i18n="details.title">Обзор и загрузка</h2>
+        <p class="stub-note" data-i18n="details.note">Здесь появятся возможности, реальные скриншоты интерфейса и кнопки скачивания для Windows 10/11.</p>
+      </div>
     </div>
   </section>
 
 </main>
 
-<footer class="footer">
-  <div class="footer-in container">
-    <a class="logo small" href="#top" aria-label="Desktop Snow">
-      <svg class="logo-mark" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2v20M2 12h20M4.93 4.93l14.14 14.14M19.07 4.93L4.93 19.07" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
-      <span>Desktop Snow</span>
-    </a>
-    <span class="footer-copy">© 2026 Desktop Snow</span>
-    <nav class="footer-links" aria-label="Ссылки">
-      <a href="https://github.com/pusdy40k1337/desktop-snow" target="_blank" rel="noopener">GitHub</a>
-      <a href="https://github.com/pusdy40k1337/desktop-snow/releases" target="_blank" rel="noopener" data-i18n="footer.releases">Релизы</a>
-    </nav>
-    <div class="lang" role="group" aria-label="Язык / Language">
-      <button class="lang-btn" type="button" data-setlang="ru" aria-pressed="true">RU</button>
-      <button class="lang-btn" type="button" data-setlang="ua" aria-pressed="false">UA</button>
-      <button class="lang-btn" type="button" data-setlang="en" aria-pressed="false">EN</button>
-    </div>
-  </div>
-</footer>
+<div class="toast" id="toast" role="status" aria-live="polite" hidden>
+  <span id="toastText"></span>
+</div>
 
-<script src="app.js?v=4" defer></script>
+<script src="snow-hero.js?v=5" defer></script>
+<script src="app.js?v=6" defer></script>
 </body>
 </html>
