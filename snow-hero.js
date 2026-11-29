@@ -45,8 +45,8 @@ function init() {
   renderer.toneMappingExposure = 1.05;
 
   const scene = new THREE.Scene();
-  const FOG = new THREE.Color(0x0e1c2e);
-  const FOG_DENSITY = 0.019;
+  const FOG = new THREE.Color(0x091526);
+  const FOG_DENSITY = 0.017;
   scene.fog = new THREE.FogExp2(FOG.getHex(), FOG_DENSITY);
 
   const camera = new THREE.PerspectiveCamera(46, 1, 0.1, 400);
@@ -58,12 +58,16 @@ function init() {
   const CAM_QUAT = camera.quaternion.clone();
 
   /* низкий скользящий лунный свет + деликатная небесная подсветка */
-  const MOON_DIR = new THREE.Vector3(-0.62, 0.2, -0.76).normalize();
-  const moonLight = new THREE.DirectionalLight(0xc7dcf5, 1.15);
+  const MOON_DIR = new THREE.Vector3(-24, 20, 9).normalize();
+  const moonLight = new THREE.DirectionalLight(0xcbdff7, 1.45);
   moonLight.position.copy(MOON_DIR).multiplyScalar(70);
   scene.add(moonLight);
-  const hemi = new THREE.HemisphereLight(0x2f4a6e, 0x05080d, 0.42);
+  const hemi = new THREE.HemisphereLight(0x4c74a6, 0x1b3252, 0.65);
   scene.add(hemi);
+  /* заполняющий свет: поднимает теневые стороны башни и елей */
+  const fill = new THREE.DirectionalLight(0x7ea3cd, 0.32);
+  fill.position.set(20, 11, -18);
+  scene.add(fill);
 
   const pointer = { x: 0, y: 0, inside: false };
   let time = 0;
@@ -108,21 +112,13 @@ function init() {
     return ab + ((c + (d - c) * u) - ab) * v;
   }
 
-  /* плавные наметы: три крупных октавы + weak warp, без высоких частот */
+  /* мягкие округлые сугробы: две изотропные октавы + слабый warp */
   function terrainHeight(x, z) {
-    /* domain warp + повёрнутые октавы: крупные барханы без параллельных полос */
-    const wx = x + (vnoise(x * 0.045 + 3.1, z * 0.045 - 1.7) - 0.5) * 9.0;
-    const wz = z + (vnoise(x * 0.04 - 2.3, z * 0.04 + 4.9) - 0.5) * 9.0;
-    function oct(px, pz, ang, f, amp, seed) {
-      const ca = Math.cos(ang), sa = Math.sin(ang);
-      const rx = px * ca - pz * sa;
-      const rz = px * sa + pz * ca;
-      return (vnoise(rx * f + seed, rz * f - seed * 0.7) - 0.5) * amp;
-    }
+    const wx = x + (vnoise(x * 0.033 + 3.1, z * 0.033 - 1.7) - 0.5) * 11.0;
+    const wz = z + (vnoise(x * 0.030 - 2.3, z * 0.030 + 4.9) - 0.5) * 11.0;
     let h = 0;
-    h += oct(wx, wz, 0.35, 0.062, 2.4, 11.0);
-    h += oct(wx, wz, -1.05, 0.135, 1.0, 5.0);
-    h += oct(wx, wz, 2.10, 0.31, 0.34, 2.0);
+    h += (vnoise(wx * 0.050 + 11.0, wz * 0.050 - 3.0) - 0.5) * 3.05;
+    h += (vnoise(wx * 0.112 - 5.0, wz * 0.112 + 7.0) - 0.5) * 0.95;
     return h;
   }
 
@@ -171,61 +167,6 @@ function init() {
     return g;
   })();
 
-  /* ---------------- нормаль-карта микрорельефа (тайлится) ---------------- */
-
-  const slopeTex = (function makeSlopeTex() {
-    const S = 256;
-    const c = document.createElement('canvas');
-    c.width = c.height = S;
-    const g = c.getContext('2d');
-    const img = g.createImageData(S, S);
-    const rnd = rand(2024);
-
-    /* периодические гармоники: (fx, fy) целые → бесшовная тайлировка */
-    const waves = [];
-    for (let i = 0; i < 9; i++) {
-      const fx = (rnd() * 5 | 0) + 1;
-      const fy = (rnd() * 22 | 0) + 4;
-      waves.push({ fx: fx, fy: fy, ph: rnd() * Math.PI * 2, amp: 0.6 / (1 + i * 0.7) });
-    }
-    function hgt(x, y) {
-      let h = 0;
-      for (let i = 0; i < waves.length; i++) {
-        const w = waves[i];
-        h += Math.sin((w.fx * x + w.fy * y) * Math.PI * 2 + w.ph) * w.amp;
-      }
-      return h;
-    }
-    const H = new Float32Array(S * S);
-    for (let y = 0; y < S; y++) {
-      for (let x = 0; x < S; x++) H[y * S + x] = hgt(x / S, y / S);
-    }
-    const scale = 2.2;
-    for (let y = 0; y < S; y++) {
-      for (let x = 0; x < S; x++) {
-        const xl = (x - 1 + S) % S, xr = (x + 1) % S;
-        const yu = (y - 1 + S) % S, yd = (y + 1) % S;
-        let dx = (H[y * S + xr] - H[y * S + xl]) * 0.5 * scale;
-        let dz = (H[yd * S + x] - H[yu * S + x]) * 0.5 * scale;
-        dx = Math.max(-1, Math.min(1, dx));
-        dz = Math.max(-1, Math.min(1, dz));
-        const o = (y * S + x) * 4;
-        img.data[o] = (dx * 0.5 + 0.5) * 255;
-        img.data[o + 1] = (dz * 0.5 + 0.5) * 255;
-        img.data[o + 2] = 255;
-        img.data[o + 3] = 255;
-      }
-    }
-    g.putImageData(img, 0, 0);
-    const t = new THREE.CanvasTexture(c);
-    t.wrapS = t.wrapT = THREE.RepeatWrapping;
-    t.minFilter = THREE.LinearMipmapLinearFilter;
-    t.magFilter = THREE.LinearFilter;
-    t.generateMipmaps = true;
-    t.anisotropy = 4;
-    return t;
-  })();
-
   /* ---------------- симуляция следа на GPU (ping-pong) ---------------- */
 
   const SIM = softGL ? 320 : 512;
@@ -261,10 +202,10 @@ function init() {
       uSegB: { value: new THREE.Vector2(0, 0) },
       uActive: { value: 0 },
       uRadius: { value: 0.0136 },
-      uDepth: { value: 0.34 },
-      uRim: { value: 0.1 },
-      uTau: { value: 3.2 },
-      uDiff: { value: 0.09 },
+      uDepth: { value: 0.30 },
+      uRim: { value: 0.07 },
+      uTau: { value: 3.4 },
+      uDiff: { value: 0.16 },
       uDt: { value: 0.016 },
       uAspect: { value: FIELD_W / (NEAR_Z - FAR_Z) }
     },
@@ -319,11 +260,10 @@ function init() {
     transparent: false,
     uniforms: {
       uHm: { value: null },
-      uSlope: { value: slopeTex },
-      uLit: { value: new THREE.Color(0xdfeaf8) },
-      uMid: { value: new THREE.Color(0x35547d) },
-      uShadow: { value: new THREE.Color(0x0d1b31) },
-      uRimCol: { value: new THREE.Color(0x8fb8e6) },
+      uLit: { value: new THREE.Color(0xdcebfb) },
+      uMid: { value: new THREE.Color(0x4e739f) },
+      uShadow: { value: new THREE.Color(0x112440) },
+      uRimCol: { value: new THREE.Color(0xb9d5f0) },
       uFogColor: { value: FOG },
       uFogDensity: { value: FOG_DENSITY },
       uLightDir: { value: MOON_DIR },
@@ -352,36 +292,44 @@ function init() {
     ].join('\n'),
     fragmentShader: [
       'uniform sampler2D uHm;',
-      'uniform sampler2D uSlope;',
       'uniform vec3 uLit; uniform vec3 uMid; uniform vec3 uShadow; uniform vec3 uRimCol;',
       'uniform vec3 uFogColor; uniform float uFogDensity;',
       'uniform vec3 uLightDir;',
       'uniform float uNear; uniform float uFar; uniform float uFieldW;',
       'varying vec2 vUv; varying vec3 vWorld; varying vec3 vNrm; varying float vDef;',
       'vec3 aces(vec3 x){ x *= 0.6; return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0); }',
+      'float h21(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }',
+      'float vn(vec2 p){',
+      '  vec2 i = floor(p); vec2 f = fract(p); vec2 u = f * f * (3.0 - 2.0 * f);',
+      '  float a = h21(i), b = h21(i + vec2(1.0, 0.0));',
+      '  float c = h21(i + vec2(0.0, 1.0)), d = h21(i + vec2(1.0, 1.0));',
+      '  return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);',
+      '}',
       'void main(){',
       '  vec2 texel = vec2(1.0 / 512.0, 1.0 / 512.0);',
       '  float dX = (texture2D(uHm, vUv + vec2(texel.x, 0.0)).r - texture2D(uHm, vUv - vec2(texel.x, 0.0)).r);',
       '  float dZ = (texture2D(uHm, vUv + vec2(0.0, texel.y)).r - texture2D(uHm, vUv - vec2(0.0, texel.y)).r);',
       '  float wx = (uFieldW / 512.0) * 2.0;',
       '  float wz = ((uNear - uFar) / 512.0) * 2.0;',
-      '  vec3 N = normalize(vNrm + vec3(-dX / wx * 2.4, 0.0, dZ / wz * 2.4));',
+      '  vec3 N = normalize(vNrm + vec3(-dX / wx * 1.5, 0.0, dZ / wz * 1.5));',
       /* микронрельеф: нормаль-карта, затухает на дистанции (без алиасинга) */
       '  float dcam = length(cameraPosition - vWorld);',
-      '  float detailFade = 1.0 - smoothstep(14.0, 34.0, dcam);',
-      '  vec2 suv = vWorld.xz * 0.09;',
-      '  vec2 sl = (texture2D(uSlope, suv).rg - 0.5) * 2.0;',
-      '  N = normalize(N + vec3(-sl.x, 0.0, -sl.y) * 0.22 * detailFade);',
+      /* изотропный микро-шум кристаллов: слабый, без полос, гаснет при алиасинге */
+      '  vec2 mp = vWorld.xz * 4.0;',
+      '  float fw = max(fwidth(mp.x), fwidth(mp.y));',
+      '  float mFade = 1.0 - smoothstep(0.10, 0.45, fw);',
+      '  vec2 gq = vec2(vn(mp) - 0.5, vn(mp + 19.7) - 0.5);',
+      '  N = normalize(N + vec3(gq.x, 0.0, gq.y) * 0.03 * mFade);',
       '  vec3 V = normalize(cameraPosition - vWorld);',
       '  vec3 L = normalize(uLightDir);',
       /* бархатистый обёрнутый диффуз: индиго → серебристо-голубой */
       '  float ndl = dot(N, L);',
-      '  float wrap = clamp((ndl + 0.34) / 1.34, 0.0, 1.0);',
-      '  vec3 col = mix(uShadow, uMid, smoothstep(0.08, 0.62, wrap));',
-      '  col = mix(col, uLit, smoothstep(0.66, 1.0, wrap));',
+      '  float wrap = clamp((ndl + 0.50) / 1.50, 0.0, 1.0);',
+      '  vec3 col = mix(uShadow, uMid, smoothstep(0.28, 0.76, wrap));',
+      '  col = mix(col, uLit, smoothstep(0.80, 1.0, wrap));',
       /* fresnel / grazing scatter — свежий порошковый снег */
-      '  float fres = pow(1.0 - clamp(dot(N, V), 0.0, 1.0), 3.2);',
-      '  col += uRimCol * fres * 0.16;',
+      '  float fres = pow(1.0 - clamp(dot(N, V), 0.0, 1.0), 3.0);',
+      '  col += uRimCol * fres * 0.30;',
       /* редкие острые микроискры только вблизи и на освещённых склонах */
       '  float hs = fract(sin(dot(floor(vWorld.xz * 105.0), vec2(12.9898, 78.233))) * 43758.5453);',
       '  float glintMask = step(0.9865, hs) * (1.0 - smoothstep(6.0, 20.0, dcam)) * smoothstep(0.45, 0.85, wrap);',
@@ -390,8 +338,8 @@ function init() {
       /* след: мягкая тень во вмятине, без пересвета валика */
       '  float dentT = clamp(-vDef * 1.9, 0.0, 1.0);',
       '  float rimT = clamp(vDef * 3.4, 0.0, 1.0);',
-      '  col = mix(col, uShadow, dentT * 0.55);',
-      '  col = mix(col, uLit, rimT * 0.12);',
+      '  col = mix(col, uShadow, dentT * 0.32);',
+      '  col = mix(col, uLit, rimT * 0.10);',
       /* туман */
       '  float f = 1.0 - exp(-pow(dcam * uFogDensity, 2.0));',
       '  f = max(f, smoothstep(38.0, 78.0, dcam) * 0.97);',
@@ -415,17 +363,28 @@ function init() {
       side: THREE.BackSide, depthWrite: false, fog: false,
       uniforms: {
         uTop: { value: new THREE.Color(0x02040a) },
-        uMid: { value: new THREE.Color(0x132437) },
-        uBottom: { value: new THREE.Color(0x0e1c2e) }
+        uMid: { value: new THREE.Color(0x101d2e) },
+        uBottom: { value: new THREE.Color(0x091526) },
+        uMoonDir: { value: new THREE.Vector3(-0.52, 0.24, -0.82) },
+        uGlow: { value: new THREE.Color(0x35597f) }
       },
       vertexShader: 'varying vec3 vPos; void main(){ vPos = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
       fragmentShader: [
-        'uniform vec3 uTop; uniform vec3 uMid; uniform vec3 uBottom; varying vec3 vPos;',
+        'uniform vec3 uTop; uniform vec3 uMid; uniform vec3 uBottom; uniform vec3 uMoonDir; uniform vec3 uGlow;',
+        'varying vec3 vPos;',
         'vec3 aces(vec3 x){ x *= 0.6; return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0); }',
         'void main(){',
-        '  float h = normalize(vPos).y;',
-        '  vec3 c = mix(uBottom, uMid, smoothstep(-0.02, 0.16, h));',
-        '  c = mix(c, uTop, smoothstep(0.12, 0.75, h));',
+        '  vec3 dr = normalize(vPos);',
+        '  float h = dr.y;',
+        '  vec3 c = mix(uBottom, uMid, smoothstep(-0.02, 0.18, h));',
+        '  c = mix(c, uTop, smoothstep(0.14, 0.78, h));',
+        /* широкое рассеянное лунное свечение: без диска, только мягкий градиент */
+        '  float m = max(dot(dr, normalize(uMoonDir)), 0.0);',
+        '  float sky = pow(m, 3.2) * 0.55 + pow(m, 1.35) * 0.14;',
+        '  sky *= smoothstep(-0.10, 0.16, h);',
+        '  c += uGlow * sky;',
+        /* лёгкая дымка у горизонта */
+        '  c += vec3(0.022, 0.035, 0.052) * smoothstep(0.20, 0.0, abs(h));',
         '  gl_FragColor = vec4(pow(aces(c * 1.15), vec3(1.0 / 2.2)), 1.0);',
         '}'
       ].join('\n')
@@ -433,34 +392,6 @@ function init() {
   );
   sky.frustumCulled = false;
   scene.add(sky);
-
-  /* луна: мягкое рассеянное свечение, без плоского диска */
-  const moonGlow = new THREE.Sprite(new THREE.SpriteMaterial({
-    map: radialTex(256, [
-      [0, 'rgba(226, 240, 255, 0.85)'],
-      [0.16, 'rgba(198, 219, 245, 0.5)'],
-      [0.42, 'rgba(150, 184, 222, 0.16)'],
-      [1, 'rgba(120, 160, 205, 0)']
-    ]),
-    transparent: true, depthWrite: false, fog: false,
-    blending: THREE.AdditiveBlending, opacity: 0.75
-  }));
-  moonGlow.position.set(-52, 19, -80);
-  moonGlow.scale.set(34, 34, 1);
-  scene.add(moonGlow);
-
-  const moonCore = new THREE.Sprite(new THREE.SpriteMaterial({
-    map: radialTex(128, [
-      [0, 'rgba(255, 255, 255, 1)'],
-      [0.5, 'rgba(232, 242, 255, 0.65)'],
-      [1, 'rgba(210, 230, 250, 0)']
-    ]),
-    transparent: true, depthWrite: false, fog: false,
-    blending: THREE.AdditiveBlending, opacity: 0.9
-  }));
-  moonCore.position.set(-52, 19, -79.4);
-  moonCore.scale.set(7.5, 7.5, 1);
-  scene.add(moonCore);
 
   (function stars() {
     const N = 360;
@@ -527,9 +458,10 @@ function init() {
       const mats = Array.isArray(o.material) ? o.material : [o.material];
       mats.forEach(function (m) {
         if (!m) return;
-        if (m.color) m.color.multiply(new THREE.Color(tint));
-        if ('roughness' in m) m.roughness = 0.96;
-        if ('metalness' in m) { m.metalness = 0.0; m.metalnessMap = null; }
+        if (m.color) m.color.multiplyScalar(0.92);
+        if ('roughness' in m) m.roughness = 0.85;
+        if ('metalness' in m) { m.metalness = 0.05; m.metalnessMap = null; }
+        if (m.emissive && m.emissive.getHex() !== 0) m.emissive.setHex(0x000000);
         if ('envMapIntensity' in m) m.envMapIntensity = 0.0;
         m.fog = true;
       });
@@ -675,8 +607,8 @@ function init() {
     root.scale.setScalar(s);
     const holder = new THREE.Group();
     holder.add(root);
-    holder.scale.set(4.6, 1, 1.6);
-    holder.position.set(-6, -14, -78);
+    holder.scale.set(4.2, 1, 1.5);
+    holder.position.set(-6, -11, -60);
     scene.add(holder);
     if (STILL) renderOnce();
   }, undefined, function () { models.failed.push('ridge'); });
@@ -717,7 +649,7 @@ function init() {
 
   /* ---------------- снегопад: три слоя точек ---------------- */
 
-  const FL = softGL ? [260, 220, 120] : [650, 550, 300];
+  const FL = softGL ? [200, 160, 90] : [450, 350, 200];
   const flakes = [];
   (function buildSnowfall() {
     const sizes = [0.05, 0.09, 0.14];
