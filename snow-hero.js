@@ -359,7 +359,7 @@ function init() {
         'vHmUv = uv;',
         'float hDef = texture2D( uHm, uv ).r;',
         'vDef = hDef;',
-        'float edgeMask = smoothstep(0.05, 0.18, uv.x) * (1.0 - smoothstep(0.82, 0.95, uv.x)) * smoothstep(0.05, 0.18, uv.y) * (1.0 - smoothstep(0.82, 0.95, uv.y));',
+        'float edgeMask = smoothstep(0.05, 0.18, uv.x) * (1.0 - smoothstep(0.82, 0.95, uv.x)) * smoothstep(0.0, 0.02, uv.y) * (1.0 - smoothstep(0.82, 0.95, uv.y));',
         'transformed.y += hDef * uAmp * edgeMask;',
         'vWPos = ( modelMatrix * vec4( transformed, 1.0 ) ).xyz;'
       ].join('\n')
@@ -383,7 +383,7 @@ function init() {
         '  float dZ = texture2D(uHm, vHmUv + vec2(0.0, texel.y)).r - texture2D(uHm, vHmUv - vec2(0.0, texel.y)).r;',
         '  float wx = (uFieldW / 512.0) * 2.0;',
         '  float wz = ((uNear - uFar) / 512.0) * 2.0;',
-        '  float edgeMask = smoothstep(0.05, 0.18, vHmUv.x) * (1.0 - smoothstep(0.82, 0.95, vHmUv.x)) * smoothstep(0.05, 0.18, vHmUv.y) * (1.0 - smoothstep(0.82, 0.95, vHmUv.y));',
+        '  float edgeMask = smoothstep(0.05, 0.18, vHmUv.x) * (1.0 - smoothstep(0.82, 0.95, vHmUv.x)) * smoothstep(0.0, 0.02, vHmUv.y) * (1.0 - smoothstep(0.82, 0.95, vHmUv.y));',
         '  vec3 nW = normalize(vWNrm + vec3(-dX / wx * 1.5, 0.0, dZ / wz * 1.5) * edgeMask);',
         '  vec2 mp = vWPos.xz * 26.0;',
         '  float fw = max(fwidth(mp.x), fwidth(mp.y));',
@@ -679,6 +679,13 @@ function init() {
       parts.forEach(function (p) {
         mtx.multiplyMatrices(place, p.local);
         p.inst.setMatrixAt(i, mtx);
+      });
+      const treeH = heightBase * sp.s;
+      swayTrees.push({
+        parts: parts.map(function (p) { return { inst: p.inst, local: p.local, base: place.clone() }; }),
+        pos: new THREE.Vector3(sp.x, terrainHeight(sp.x, sp.z) - 0.35, sp.z),
+        h: treeH, r: Math.max(1.2, treeH * 0.26),
+        idx: i, tx: 0, tz: 0, vx: 0, vz: 0, cool: 0, active: false
       });
       contactShadow(sp.x, sp.z, (shadowMul || 5.4) * sp.s, 0.6, 3.2);
     });
@@ -1011,6 +1018,165 @@ function init() {
     }
   }
 
+  /* ---------------- snow shed + tree springs ---------------- */
+
+  const SHED = 600;
+  const shedPos = new Float32Array(SHED * 3);
+  const shedVel = new Float32Array(SHED * 3);
+  const shedLife = new Float32Array(SHED);
+  const shedAlphaArr = new Float32Array(SHED);
+  const shedSizeArr = new Float32Array(SHED);
+  let shedCur = 0, shedAlive = 0;
+  for (let i = 0; i < SHED; i++) { shedPos[i * 3 + 1] = -999; shedSizeArr[i] = 0.18 + Math.random() * 0.16; }
+
+  const shedGeo = new THREE.BufferGeometry();
+  shedGeo.setAttribute('position', new THREE.BufferAttribute(shedPos, 3));
+  shedGeo.setAttribute('aAlpha', new THREE.BufferAttribute(shedAlphaArr, 1));
+  shedGeo.setAttribute('aSize', new THREE.BufferAttribute(shedSizeArr, 1));
+  const shedMat = new THREE.ShaderMaterial({
+    uniforms: { uMap: { value: radialTex(64, [[0, 'rgba(255,255,255,1)'], [0.5, 'rgba(255,255,255,0.55)'], [1, 'rgba(255,255,255,0)']]) } },
+    vertexShader: [
+      'attribute float aAlpha;', 'attribute float aSize;', 'varying float vA;',
+      'void main(){ vA = aAlpha; vec4 mv = modelViewMatrix * vec4(position, 1.0);',
+      '  gl_PointSize = aSize * 1500.0 / max(1.0, -mv.z); gl_Position = projectionMatrix * mv; }'
+    ].join('\n'),
+    fragmentShader: [
+      'uniform sampler2D uMap;', 'varying float vA;',
+      'void main(){ vec4 t = texture2D(uMap, gl_PointCoord); float a = t.a * vA;',
+      '  if (a < 0.01) discard; gl_FragColor = vec4(vec3(0.93, 0.97, 1.0), a); }'
+    ].join('\n'),
+    transparent: true, depthWrite: false
+  });
+  const shedPts = new THREE.Points(shedGeo, shedMat);
+  shedPts.frustumCulled = false;
+  scene.add(shedPts);
+
+  function spawnShed(tree, power) {
+    const n = 25 + Math.floor(Math.random() * 16);
+    for (let k = 0; k < n; k++) {
+      const i = shedCur; shedCur = (shedCur + 1) % SHED;
+      const ang = Math.random() * Math.PI * 2;
+      const rr = tree.r * (1.0 + Math.random() * 0.35);
+      shedPos[i * 3] = tree.pos.x + Math.cos(ang) * rr;
+      shedPos[i * 3 + 1] = tree.pos.y + tree.h * (0.45 + Math.random() * 0.55);
+      shedPos[i * 3 + 2] = tree.pos.z + Math.sin(ang) * rr;
+      const out = 1.1 + Math.random() * 1.1;
+      shedVel[i * 3] = Math.cos(ang) * out * power;
+      shedVel[i * 3 + 1] = 0.2 + Math.random() * 0.6;
+      shedVel[i * 3 + 2] = Math.sin(ang) * out * power;
+      shedLife[i] = 1.3 + Math.random() * 1.2;
+      shedAlphaArr[i] = 0.95;
+    }
+    shedGeo.attributes.position.needsUpdate = true;
+    shedGeo.attributes.aAlpha.needsUpdate = true;
+  }
+
+  function updateShed(dt) {
+    let alive = 0;
+    for (let i = 0; i < SHED; i++) {
+      if (shedLife[i] <= 0) continue;
+      shedLife[i] -= dt;
+      const i3 = i * 3;
+      shedVel[i3 + 1] -= 5.6 * dt;
+      shedVel[i3] *= 0.985; shedVel[i3 + 2] *= 0.985;
+      shedPos[i3] += shedVel[i3] * dt;
+      shedPos[i3 + 1] += shedVel[i3 + 1] * dt;
+      shedPos[i3 + 2] += shedVel[i3 + 2] * dt;
+      const ground = terrainHeight(shedPos[i3], shedPos[i3 + 2]) + 0.05;
+      const a = Math.min(1, Math.max(0, shedLife[i] / 0.55)) * 0.95;
+      if (shedPos[i3 + 1] <= ground) {
+        shedPos[i3 + 1] = ground;
+        shedLife[i] = Math.min(shedLife[i], 0.25);
+        shedVel[i3 + 1] = 0;
+      }
+      if (shedLife[i] <= 0) { shedAlphaArr[i] = 0; shedPos[i3 + 1] = -999; }
+      else { shedAlphaArr[i] = a; alive++; }
+    }
+    shedAlive = alive;
+    shedGeo.attributes.position.needsUpdate = true;
+    shedGeo.attributes.aAlpha.needsUpdate = true;
+  }
+
+  const swayTrees = [];
+  const _swayDel = new THREE.Matrix4(), _swayTr = new THREE.Matrix4();
+  const _swayRot = new THREE.Matrix4(), _swayInv = new THREE.Matrix4();
+  const _swayEul = new THREE.Euler(), _swayM = new THREE.Matrix4();
+
+  function updateSway(dt) {
+    for (let k = 0; k < swayTrees.length; k++) {
+      const t = swayTrees[k];
+      if (t.cool > 0) t.cool -= dt;
+      if (!t.active) continue;
+      const K = 46, C = 8.0;
+      t.vx += (-K * t.tx - C * t.vx) * dt;
+      t.vz += (-K * t.tz - C * t.vz) * dt;
+      t.tx += t.vx * dt;
+      t.tz += t.vz * dt;
+      if (Math.abs(t.tx) < 0.0008 && Math.abs(t.tz) < 0.0008 && Math.abs(t.vx) < 0.003 && Math.abs(t.vz) < 0.003) {
+        t.tx = t.tz = t.vx = t.vz = 0;
+        t.active = false;
+      }
+      _swayTr.makeTranslation(t.pos.x, t.pos.y, t.pos.z);
+      _swayRot.makeRotationFromEuler(_swayEul.set(t.tx, 0, t.tz));
+      _swayInv.makeTranslation(-t.pos.x, -t.pos.y, -t.pos.z);
+      _swayDel.copy(_swayTr).multiply(_swayRot).multiply(_swayInv);
+      for (let j = 0; j < t.parts.length; j++) {
+        const pt = t.parts[j];
+        _swayM.copy(_swayDel).multiply(pt.base).multiply(pt.local);
+        pt.inst.setMatrixAt(t.idx, _swayM);
+        pt.inst.instanceMatrix.needsUpdate = true;
+      }
+      if (!t.active) {
+        for (let j = 0; j < t.parts.length; j++) {
+          const pt = t.parts[j];
+          _swayM.copy(pt.base).multiply(pt.local);
+          pt.inst.setMatrixAt(t.idx, _swayM);
+          pt.inst.instanceMatrix.needsUpdate = true;
+        }
+      }
+    }
+  }
+
+  const _rayO = new THREE.Vector3(), _rayD = new THREE.Vector3(), _rayV = new THREE.Vector3();
+
+  function touchPines(nx, ny, dx, dy, power) {
+    if (!swayTrees.length) return 0;
+    _rayO.copy(camera.position);
+    _rayV.set(nx, ny, 0.5).unproject(camera);
+    _rayD.copy(_rayV).sub(_rayO).normalize();
+    const speed = Math.min(4.0, Math.hypot(dx, dy) * 900) * (power || 1);
+    let hit = 0;
+    for (let k = 0; k < swayTrees.length; k++) {
+      const t = swayTrees[k];
+      let best = 1e9;
+      for (let j = 0; j <= 4; j++) {
+        const py = t.pos.y + t.h * (j / 4) * 0.95;
+        _rayV.set(t.pos.x, py, t.pos.z).sub(_rayO);
+        const tt = Math.max(0, _rayV.dot(_rayD));
+        const d = Math.hypot(
+          _rayO.x + _rayD.x * tt - t.pos.x,
+          _rayO.y + _rayD.y * tt - py,
+          _rayO.z + _rayD.z * tt - t.pos.z
+        );
+        if (d < best) best = d;
+      }
+      const hitR = t.r + 0.55;
+      if (best > hitR) continue;
+      hit++;
+      const push = speed * (1 - best / hitR);
+      t.vx += dy * push * 9.5;
+      t.vz += -dx * push * 9.5;
+      t.vx = Math.max(-1.6, Math.min(1.6, t.vx));
+      t.vz = Math.max(-1.6, Math.min(1.6, t.vz));
+      t.active = true;
+      if (t.cool <= 0 && (power > 1 || speed > 0.4)) {
+        spawnShed(t, Math.min(2.2, 0.8 + push * 0.7));
+        t.cool = 0.75 + Math.random() * 0.5;
+      }
+    }
+    return hit;
+  }
+
   /* ---------------- снегопад: три слоя точек ---------------- */
 
   const FL = softGL ? [260, 200, 110] : [700, 450, 250];
@@ -1073,6 +1239,7 @@ function init() {
 
   const cursorPt = new THREE.Vector3();
   let prevUv = null;
+  const lastNdc = { x: null, y: null };
   let hasSegment = false;
   const segA = new THREE.Vector2(0, 0);
   const segB = new THREE.Vector2(0, 0);
@@ -1081,7 +1248,8 @@ function init() {
   const rayTmp = new THREE.Vector3();
 
   function inStampZone(u, v) {
-    return u >= 0.10 && u <= 0.90 && v >= 0.10 && v <= 0.90;
+    /* v=0 is the camera-side edge of the field: only a micro margin there */
+    return u >= 0.10 && u <= 0.90 && v >= 0.015 && v <= 0.90;
   }
 
   function projectToSnow(ndcX, ndcY) {
@@ -1093,7 +1261,8 @@ function init() {
     for (let i = 0; i < 3; i++) {
       x = camera.position.x + rayDir.x * t;
       z = camera.position.z + rayDir.z * t;
-      if (z > NEAR_Z || z < FAR_Z || Math.abs(x) > FIELD_W * 0.5) return null;
+      if (z < FAR_Z || Math.abs(x) > FIELD_W * 0.5) return null;
+      if (z > NEAR_Z - 0.05) z = NEAR_Z - 0.05;   /* bottom edge: clicks at the screen rim */
       /* рисуем только в центральной долине: боковые склоны и дальний вал не интерактивны */
       if (Math.abs(x) > 24 || z < -52) return null;
       h = terrainHeight(x, z);
@@ -1118,6 +1287,11 @@ function init() {
     pointer.y = ny;
     pointer.inside = true;
 
+    const dxp = lastNdc.x == null ? 0 : nx - lastNdc.x;
+    const dyp = lastNdc.y == null ? 0 : ny - lastNdc.y;
+    lastNdc.x = nx; lastNdc.y = ny;
+    touchPines(nx, ny, dxp, dyp, 1);
+
     const uv = projectToSnow(nx, ny);
     if (!uv || !inStampZone(uv.u, uv.v)) { prevUv = null; return; }
 
@@ -1131,7 +1305,13 @@ function init() {
   }
 
   hero.addEventListener('pointermove', onMove, { passive: true });
-  hero.addEventListener('pointerleave', function () { prevUv = null; pointer.inside = false; }, { passive: true });
+  hero.addEventListener('pointerleave', function () { prevUv = null; pointer.inside = false; lastNdc.x = null; }, { passive: true });
+  hero.addEventListener('pointerdown', function (e) {
+    const rect = canvas.getBoundingClientRect();
+    const nx = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+    const ny = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+    touchPines(nx, ny, 0.02, -0.02, 2.6);
+  }, { passive: true });
 
   /* ---------------- resize ---------------- */
 
@@ -1230,6 +1410,9 @@ function init() {
       dustMat.opacity = alive ? Math.min(0.42, 0.1 + alive / DUST * 1.2) : 0;
     }
 
+    updateSway(dt);
+    updateShed(dt);
+
     logicMs = logicMs * 0.9 + (performance.now() - tA) * 0.1;
   }
 
@@ -1320,6 +1503,28 @@ function init() {
         return [Math.round(cursorPt.x * 100) / 100, Math.round(cursorPt.y * 100) / 100, Math.round(cursorPt.z * 100) / 100];
       },
       setPointer: function (x, y) { pointer.x = x; pointer.y = y; return [x, y]; },
+      /* touch a pine at a screen point (checks sway + shed) */
+      sway: function (px, py) {
+        const rect = canvas.getBoundingClientRect();
+        const nx = ((px - rect.left) / rect.width) * 2 - 1;
+        const ny = -((py - rect.top) / rect.height) * 2 + 1;
+        const n = touchPines(nx, ny, 0.03, -0.02, 2.4);
+        updateSway(0.016); updateShed(0.016);
+        renderOnce();
+        return n;
+      },
+      /* advance physics without RAF (still mode) */
+      advance: function (sec) {
+        let left = sec || 0.2;
+        while (left > 0.0001) {
+          const step = Math.min(0.016, left);
+          stepLogic(step);
+          left -= step;
+        }
+        renderOnce();
+        return { shed: shedAlive, sway: swayTrees.filter(function (t) { return t.active; }).length };
+      },
+      shedCount: function () { return shedAlive; },
       /* экранная проекция мировой точки — для проверки кадрирования (debug) */
       project: function (x, y, z) {
         const v = new THREE.Vector3(x, y, z).project(camera);
