@@ -61,25 +61,50 @@ function init() {
   camera.lookAt(0, 1.15, -14);
   const CAM_QUAT = camera.quaternion.clone();
 
-  /* низкий скользящий лунный свет + деликатная небесная подсветка */
-  const MOON_DIR = new THREE.Vector3(-28, 19, -24).normalize();
-  const moonLight = new THREE.DirectionalLight(0xb8d8ff, 2.1);
+  /* ночное небо как процедурная карта окружения: PBR-материалы получают
+     холодные отражения вместо «глухого пластилина» в тенях */
+  (function buildEnvironment() {
+    const c = document.createElement('canvas');
+    c.width = 32; c.height = 128;
+    const ctx = c.getContext('2d');
+    const grad = ctx.createLinearGradient(0, 0, 0, 128);
+    grad.addColorStop(0.00, '#091529');   /* зенит */
+    grad.addColorStop(0.44, '#14294a');
+    grad.addColorStop(0.52, '#2a4d7a');   /* холодный горизонт */
+    grad.addColorStop(0.57, '#070d18');
+    grad.addColorStop(1.00, '#040811');   /* земля */
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, 32, 128);
+    const tex = new THREE.CanvasTexture(c);
+    tex.mapping = THREE.EquirectangularReflectionMapping;
+    tex.colorSpace = THREE.SRGBColorSpace;
+    const pmrem = new THREE.PMREMGenerator(renderer);
+    pmrem.compileEquirectangularShader();
+    scene.environment = pmrem.fromEquirectangular(tex).texture;
+    tex.dispose();
+    pmrem.dispose();
+  })();
+
+  /* низкий скользящий лунный свет: жёсткий контровой ключ сбоку-сзади */
+  const MOON_DIR = new THREE.Vector3(-36, 13, -22).normalize();
+  const moonLight = new THREE.DirectionalLight(0xd6e8ff, 3.0);
   moonLight.position.copy(MOON_DIR).multiplyScalar(70);
   moonLight.castShadow = true;
   moonLight.shadow.mapSize.set(1024, 1024);
   moonLight.shadow.camera.near = 20;
-  moonLight.shadow.camera.far = 120;
-  moonLight.shadow.camera.left = -42;
-  moonLight.shadow.camera.right = 42;
-  moonLight.shadow.camera.top = 34;
-  moonLight.shadow.camera.bottom = -20;
+  moonLight.shadow.camera.far = 140;
+  moonLight.shadow.camera.left = -52;
+  moonLight.shadow.camera.right = 52;
+  moonLight.shadow.camera.top = 40;
+  moonLight.shadow.camera.bottom = -24;
   moonLight.shadow.bias = -0.0012;
   moonLight.shadow.normalBias = 0.05;
   scene.add(moonLight);
-  const hemi = new THREE.HemisphereLight(0x5a7fa8, 0x1b3252, 0.85);
+  /* небесная подсветка убрана до минимума: тени должны быть глубокими */
+  const hemi = new THREE.HemisphereLight(0x264673, 0x040811, 0.34);
   scene.add(hemi);
-  /* заполняющий свет: поднимает теневые стороны башни и елей */
-  const fill = new THREE.DirectionalLight(0x9dbde0, 1.05);
+  /* слабый заполняющий: только чтобы теневые стороны не были абсолютно чёрными */
+  const fill = new THREE.DirectionalLight(0x8fb6d8, 0.35);
   fill.position.set(20, 11, -18);
   scene.add(fill);
 
@@ -278,6 +303,7 @@ function init() {
       uMid: { value: new THREE.Color(0x4e739f) },
       uShadow: { value: new THREE.Color(0x112440) },
       uRimCol: { value: new THREE.Color(0xb9d5f0) },
+      uSkyRef: { value: new THREE.Color(0x35618f) },
       uFogColor: { value: FOG },
       uFogDensity: { value: FOG_DENSITY },
       uLightDir: { value: MOON_DIR },
@@ -307,6 +333,7 @@ function init() {
     fragmentShader: [
       'uniform sampler2D uHm;',
       'uniform vec3 uLit; uniform vec3 uMid; uniform vec3 uShadow; uniform vec3 uRimCol;',
+      'uniform vec3 uSkyRef;',
       'uniform vec3 uFogColor; uniform float uFogDensity;',
       'uniform vec3 uLightDir;',
       'uniform float uNear; uniform float uFar; uniform float uFieldW;',
@@ -342,13 +369,15 @@ function init() {
       '  vec3 col = mix(uShadow, uMid, smoothstep(0.28, 0.76, wrap));',
       '  col = mix(col, uLit, smoothstep(0.80, 1.0, wrap));',
       /* fresnel / grazing scatter — свежий порошковый снег */
-      '  float fres = pow(1.0 - clamp(dot(N, V), 0.0, 1.0), 3.0);',
-      '  col += uRimCol * fres * 0.30;',
+      /* френелевский отблеск ночного неба по скользящим углам: ледяной наст */
+      '  float fres = pow(1.0 - clamp(dot(N, V), 0.0, 1.0), 4.0);',
+      '  col += uSkyRef * fres * 1.15;',
+      '  col += uRimCol * fres * 0.12;',
       /* редкие острые микроискры только вблизи и на освещённых склонах */
       '  float hs = fract(sin(dot(floor(vWorld.xz * 105.0), vec2(12.9898, 78.233))) * 43758.5453);',
-      '  float glintMask = step(0.9865, hs) * (1.0 - smoothstep(6.0, 20.0, dcam)) * smoothstep(0.45, 0.85, wrap);',
-      '  float glint = pow(max(dot(reflect(-L, N), V), 0.0), 160.0);',
-      '  col += uLit * glintMask * (0.25 + glint * 6.0);',
+      '  float glintMask = step(0.991, hs) * (1.0 - smoothstep(6.0, 18.0, dcam)) * smoothstep(0.5, 0.9, wrap);',
+      '  float glint = pow(max(dot(reflect(-L, N), V), 0.0), 240.0);',
+      '  col += uLit * glintMask * (0.4 + glint * 11.0);',
       /* след: мягкая тень во вмятине, без пересвета валика */
       '  float dentT = clamp(-vDef * 1.9, 0.0, 1.0);',
       '  float rimT = clamp(vDef * 3.4, 0.0, 1.0);',
@@ -429,6 +458,29 @@ function init() {
     scene.add(pts);
   })();
 
+  /* перистые облака: тонкое ночное свечение в верхней правой части неба */
+  (function cirrus() {
+    const tex = radialTex(256, [
+      [0, 'rgba(64, 96, 146, 0.55)'],
+      [0.5, 'rgba(44, 70, 112, 0.22)'],
+      [1, 'rgba(30, 50, 80, 0)']
+    ]);
+    const spots = [
+      { x: 62, y: 62, z: -190, sx: 230, sy: 74, o: 0.26 },
+      { x: 104, y: 82, z: -200, sx: 180, sy: 52, o: 0.18 },
+      { x: 18, y: 88, z: -210, sx: 210, sy: 46, o: 0.12 }
+    ];
+    spots.forEach(function (sp) {
+      const s = new THREE.Sprite(new THREE.SpriteMaterial({
+        map: tex, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+        opacity: sp.o, fog: false
+      }));
+      s.scale.set(sp.sx, sp.sy, 1);
+      s.position.set(sp.x, sp.y, sp.z);
+      scene.add(s);
+    });
+  })();
+
   /* приземная дымка: слой над дальним краем поля и у подножия гор */
   function mistLayer(zPos, yPos, w, hExtra, opacity, colorHex) {
     const geo = new THREE.PlaneGeometry(w, 1, 1, 1);
@@ -500,24 +552,25 @@ function init() {
     return geo;
   }
 
-  function dimMaterials(root, tint) {
-    root.traverse(function (o) {
-      if (!o.isMesh) return;
-      if (o.geometry) smoothNormals(o.geometry);
-      const mats = Array.isArray(o.material) ? o.material : [o.material];
+  function dimMaterials(root, tint, opts) {
+    const o = opts || {};
+    root.traverse(function (o2) {
+      if (!o2.isMesh) return;
+      if (o2.geometry && o.keepNormals !== true) smoothNormals(o2.geometry);
+      const mats = Array.isArray(o2.material) ? o2.material : [o2.material];
       mats.forEach(function (m) {
         if (!m) return;
         if ('flatShading' in m) m.flatShading = false;
         if (m.color) m.color.multiplyScalar(0.92);
-        if ('roughness' in m) m.roughness = 0.85;
-        if ('metalness' in m) { m.metalness = 0.05; m.metalnessMap = null; }
-        if (m.emissive && m.emissive.getHex() !== 0) m.emissive.setHex(0x000000);
-        if ('envMapIntensity' in m) m.envMapIntensity = 0.0;
+        if ('roughness' in m) m.roughness = (o.roughness != null ? o.roughness : 0.85);
+        if ('metalness' in m) { m.metalness = 0.03; m.metalnessMap = null; }
+        if (m.emissive && m.emissive.getHex() !== 0 && o.keepEmissive !== true) m.emissive.setHex(0x000000);
+        if ('envMapIntensity' in m) m.envMapIntensity = (o.env != null ? o.env : 0.45);
         m.fog = true;
         m.needsUpdate = true;
       });
-      o.castShadow = true;
-      o.receiveShadow = true;
+      o2.castShadow = true;
+      o2.receiveShadow = true;
     });
     return root;
   }
@@ -555,6 +608,7 @@ function init() {
 
   /* ели: все меши прототипа → InstancedMesh по варианту */
   function instanceTrees(proto, spots, heightBase, tintMul, shadowMul) {
+    if (!spots || !spots.length) return;             /* пустой список — не создаём InstancedMesh */
     proto.updateWorldMatrix(true, true);
     const parts = [];
     proto.traverse(function (o) {
@@ -655,33 +709,60 @@ function init() {
     return out;
   }
 
-  /* ---------- лес: 34 ели в трёх слоях ---------- */
+  /* ---------- лес: 34 ели + 12 у подножия (46) ---------- */
+
+  function baseRow(seed, count) {
+    const rnd = rand(seed);
+    const out = [];
+    for (let i = 0; i < count; i++) {
+      const x = 2 + 40 * (i + 0.4) / count + (rnd() - 0.5) * 5;
+      const z = -48 - rnd() * 12;
+      out.push({ x: x, z: z, s: 0.75 + rnd() * 0.3, r: rnd() * Math.PI * 2 });
+    }
+    return out;
+  }
+
+  function cliffRow(seed, count) {
+    const rnd = rand(seed);
+    const out = [];
+    for (let i = 0; i < count; i++) {
+      const z = -42 - rnd() * 12;
+      const x = -32 + rnd() * 16;
+      if (Math.hypot(x - CLIFF_X, z - CLIFF_Z) < 9) continue;
+      out.push({ x: x, z: z, s: 0.8 + rnd() * 0.3, r: rnd() * Math.PI * 2 });
+    }
+    return out;
+  }
 
   loader.load('assets/models/snow-pine-a.glb?v=3', function (gltf) {
     models.loaded++;
-    dimMaterials(gltf.scene, 0x8797ab);
+    dimMaterials(gltf.scene, 0x8797ab, { roughness: 0.8, env: 0.5 });
     instanceTrees(gltf.scene, farRow(101, 9), 11.5, 0.5);            /* дальний силуэтный ряд */
     instanceTrees(gltf.scene, midGroup(102, 3, -1, -38, -54), 12.0); /* у подножия горы */
     instanceTrees(gltf.scene, midGroup(103, 5, 1, -28, -52), 11.0);  /* правый средний план */
+    instanceTrees(gltf.scene, baseRow(104, 4), 9.5, 0.55);           /* подножие гор, центр-право */
+    instanceTrees(gltf.scene, cliffRow(105, 2), 10.0, 0.6);          /* у основания утёса */
     renderer.shadowMap.needsUpdate = true;
     if (STILL) renderOnce();
-  }, undefined, function () { models.failed.push('snow-pine-a'); });
+  }, undefined, function (err) { models.failed.push('snow-pine-a'); if (err) console.error('pine-a', err); });
 
   loader.load('assets/models/snow-pine-b.glb?v=3', function (gltf) {
     models.loaded++;
-    dimMaterials(gltf.scene, 0x7f8fa4);
+    dimMaterials(gltf.scene, 0x7f8fa4, { roughness: 0.8, env: 0.5 });
     instanceTrees(gltf.scene, farRow(201, 9), 10.5, 0.45);
     instanceTrees(gltf.scene, midGroup(202, 3, -1, -36, -52), 10.5);
     instanceTrees(gltf.scene, midGroup(203, 5, 1, -26, -50), 9.5);
+    instanceTrees(gltf.scene, baseRow(204, 4), 8.5, 0.5);
+    instanceTrees(gltf.scene, cliffRow(205, 2), 9.0, 0.55);
     renderer.shadowMap.needsUpdate = true;
     if (STILL) renderOnce();
-  }, undefined, function () { models.failed.push('snow-pine-b'); });
+  }, undefined, function (err) { models.failed.push('snow-pine-b'); if (err) console.error('pine-b', err); });
 
   /* ---------- заснеженная скала под собором ---------- */
 
   loader.load('assets/models/cathedral-cliff.glb?v=3', function (gltf) {
     models.loaded++;
-    dimMaterials(gltf.scene, 0xffffff);
+    dimMaterials(gltf.scene, 0xffffff, { keepNormals: true, roughness: 0.6, env: 1.15 });
     const root = gltf.scene;
     const b = boxOf(root);
     const CLIFF_H = 16;
@@ -710,7 +791,7 @@ function init() {
 
   loader.load('assets/models/gothic-cathedral.glb?v=3', function (gltf) {
     models.loaded++;
-    dimMaterials(gltf.scene, 0x93a6bc);
+    dimMaterials(gltf.scene, 0x93a6bc, { keepNormals: true, roughness: 0.58, env: 1.15 });
     const root = gltf.scene;
     const b = boxOf(root);
     const sc = CATH_H / Math.max(0.0001, b.size.y);
@@ -759,7 +840,7 @@ function init() {
 
   loader.load('assets/models/mountain-range.glb?v=3', function (gltf) {
     models.loaded++;
-    dimMaterials(gltf.scene, 0xffffff);
+    dimMaterials(gltf.scene, 0xffffff, { keepNormals: true, roughness: 0.7, env: 0.9 });
     const proto = gltf.scene;
     /* один раз осветляем общий материал: клоны делят его на всех */
     proto.traverse(function (o) {
@@ -794,11 +875,92 @@ function init() {
 
   loader.load('assets/models/snow-rocks.glb?v=3', function (gltf) {
     models.loaded++;
-    dimMaterials(gltf.scene, 0xffffff);
+    dimMaterials(gltf.scene, 0xffffff, { keepNormals: true, roughness: 0.62, env: 1.15 });
     instanceTrees(gltf.scene, rockSpots(301, 10), 3.4, 1, 3.6);
+    /* камни переднего плана: справа у фонаря и слева у изгороди */
+    instanceTrees(gltf.scene, [
+      { x: 6.2, z: -3.2, s: 1.0, r: 0.7 },
+      { x: 8.0, z: -4.6, s: 0.8, r: 2.1 },
+      { x: 5.4, z: -5.4, s: 0.9, r: 1.2 },
+      { x: -7.4, z: -3.6, s: 1.1, r: 2.8 },
+      { x: -8.6, z: -4.8, s: 0.85, r: 0.4 }
+    ], 1.4, 1, 2.0);
     renderer.shadowMap.needsUpdate = true;
     if (STILL) renderOnce();
   }, undefined, function () { models.failed.push('snow-rocks'); });
+
+  /* ---------- передний план: фонарь и изгородь ---------- */
+
+  loader.load('assets/models/gothic-lantern.glb?v=4', function (gltf) {
+    models.loaded++;
+    dimMaterials(gltf.scene, 0xffffff, { keepNormals: true, roughness: 0.55, env: 1.1, keepEmissive: true });
+    const root = gltf.scene;
+    const b = boxOf(root);
+    const LANT_H = 2.8;
+    const sc = LANT_H / Math.max(0.0001, b.size.y);
+    root.scale.setScalar(sc);
+    const holder = new THREE.Group();
+    holder.add(root);
+    const lx = 7.5, lz = -5.5;
+    holder.position.set(lx, terrainHeight(lx, lz) - 0.9, lz);   /* наполовину в сугробе */
+    holder.rotation.y = -0.45;
+    scene.add(holder);
+
+    /* огонь внутри: тёплый спрайт + короткий PointLight */
+    const flame = new THREE.Sprite(new THREE.SpriteMaterial({
+      map: radialTex(128, [[0, 'rgba(255, 196, 120, 1)'], [0.4, 'rgba(255, 150, 60, 0.45)'], [1, 'rgba(255, 120, 30, 0)']]),
+      transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, opacity: 0.55, fog: false
+    }));
+    flame.scale.set(0.32, 0.46, 1);
+    flame.position.set(0, LANT_H * 0.72, 0);
+    holder.add(flame);
+    const warm = new THREE.PointLight(0xff9d3b, 24, 10, 2);
+    warm.position.set(0, LANT_H * 0.66, 0.25);
+    holder.add(warm);
+    /* если стекло в модели названо — подсвечиваем материал */
+    root.traverse(function (o) {
+      if (!o.isMesh) return;
+      const mats = Array.isArray(o.material) ? o.material : [o.material];
+      mats.forEach(function (m) {
+        if (m && /glass|lamp|light|window|flame/i.test(m.name || '')) {
+          m.emissive = new THREE.Color(0xff9d3b);
+          m.emissiveIntensity = 1.5;
+          m.emissiveMap = m.map || null;
+          m.needsUpdate = true;
+        }
+      });
+    });
+    contactShadow(lx, lz, 4.0, 0.5, 1.2);
+    /* тёплое пятно на снегу под фонарём */
+    const lspill = new THREE.Mesh(new THREE.PlaneGeometry(7.5, 5.5), new THREE.MeshBasicMaterial({
+      map: radialTex(128, [[0, 'rgba(255, 165, 80, 0.55)'], [0.45, 'rgba(255, 130, 40, 0.2)'], [1, 'rgba(255, 120, 30, 0)']]),
+      transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, opacity: 0.6, fog: false
+    }));
+    lspill.rotation.x = -Math.PI / 2;
+    lspill.position.set(lx, terrainHeight(lx, lz) + 0.1, lz);
+    scene.add(lspill);
+    renderer.shadowMap.needsUpdate = true;
+    if (STILL) renderOnce();
+  }, undefined, function () { models.failed.push('gothic-lantern'); });
+
+  loader.load('assets/models/snow-fence.glb?v=4', function (gltf) {
+    models.loaded++;
+    dimMaterials(gltf.scene, 0xffffff, { keepNormals: true, roughness: 0.78, env: 0.7 });
+    const root = gltf.scene;
+    const b = boxOf(root);
+    const FENCE_H = 1.8;
+    const sc = FENCE_H / Math.max(0.0001, b.size.y);
+    root.scale.setScalar(sc);
+    const holder = new THREE.Group();
+    holder.add(root);
+    const fx = -8.5, fz = -4.5;
+    holder.position.set(fx, terrainHeight(fx, fz) - 0.25, fz);
+    holder.rotation.y = 0.55;
+    scene.add(holder);
+    contactShadow(fx, fz, 5.0, 0.45, 1.4);
+    renderer.shadowMap.needsUpdate = true;
+    if (STILL) renderOnce();
+  }, undefined, function () { models.failed.push('snow-fence'); });
 
   /* ridge.glb в сцене не используется: угловатые скалы заменены горным хребтом,
      скалой под собором и валунами (stage 7) */
@@ -839,7 +1001,7 @@ function init() {
 
   /* ---------------- снегопад: три слоя точек ---------------- */
 
-  const FL = softGL ? [200, 160, 90] : [450, 350, 200];
+  const FL = softGL ? [260, 200, 110] : [700, 450, 250];
   const flakes = [];
   (function buildSnowfall() {
     const sizes = [0.07, 0.11, 0.17];
@@ -850,9 +1012,9 @@ function init() {
       const pos = new Float32Array(n * 3);
       const vel = new Float32Array(n);
       for (let i = 0; i < n; i++) {
-        pos[i * 3] = (rnd() - 0.5) * 70;
-        pos[i * 3 + 1] = rnd() * 26;
-        pos[i * 3 + 2] = -60 + rnd() * 70;
+        pos[i * 3] = (rnd() - 0.5) * 54;
+        pos[i * 3 + 1] = rnd() * 20;
+        pos[i * 3 + 2] = -46 + rnd() * 54;
         vel[i] = 0.55 + rnd() * 1.5;
       }
       const g = new THREE.BufferGeometry();
@@ -867,6 +1029,32 @@ function init() {
       scene.add(pts);
       flakes.push({ pos: pos, vel: vel, geo: g, n: n });
     }
+  })();
+
+  /* ---------------- позёмка: низовой слой снега над сугробами ---------------- */
+
+  const DRIFT = softGL ? 60 : 170;
+  const driftPos = new Float32Array(DRIFT * 3);
+  const driftGeo = new THREE.BufferGeometry();
+  (function buildDrift() {
+    const rnd = rand(911);
+    for (let i = 0; i < DRIFT; i++) {
+      const x = (rnd() - 0.5) * 60;
+      const z = -2 - rnd() * 40;
+      driftPos[i * 3] = x;
+      driftPos[i * 3 + 1] = terrainHeight(x, z) + 0.12 + rnd() * 0.45;
+      driftPos[i * 3 + 2] = z;
+    }
+    driftGeo.setAttribute('position', new THREE.BufferAttribute(driftPos, 3));
+    const mat = new THREE.PointsMaterial({
+      size: 0.16,
+      map: radialTex(32, [[0, 'rgba(225,238,255,0.9)'], [1, 'rgba(225,238,255,0)']]),
+      transparent: true, opacity: 0.22, depthWrite: false,
+      sizeAttenuation: true, color: 0xcfe4ff
+    });
+    const pts = new THREE.Points(driftGeo, mat);
+    pts.frustumCulled = false;
+    scene.add(pts);
   })();
 
   /* ---------------- курсор: аналитика, без Raycaster ---------------- */
@@ -994,6 +1182,18 @@ function init() {
       }
       f.geo.attributes.position.needsUpdate = true;
     }
+
+    /* позёмка стелется по сугробам и реагирует на курсор */
+    for (let i = 0; i < DRIFT; i++) {
+      const i3 = i * 3;
+      driftPos[i3] += (0.35 + pointer.x * 0.9) * dt * 2.4;
+      if (driftPos[i3] > 30) {
+        driftPos[i3] = -30;
+        driftPos[i3 + 2] = -2 - Math.random() * 40;
+      }
+      driftPos[i3 + 1] = terrainHeight(driftPos[i3], driftPos[i3 + 2]) + 0.10 + (i % 7) * 0.05;
+    }
+    driftGeo.attributes.position.needsUpdate = true;
 
     let alive = 0;
     for (let i = 0; i < DUST; i++) {
