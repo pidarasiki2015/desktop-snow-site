@@ -680,7 +680,7 @@ function init() {
           '    vec4 bd = uBranchDir[bi];',
           '    float fall = 1.0 - smoothstep(bd.w * 0.35, bd.w, distance(wpB.xyz, uBranchPos[bi].xyz));',
           '    if (fall <= 0.0) continue;',
-          '    bDispW += fall * radW * ampB * (vec3(0.0, 0.32, 0.0) + normalize(bd.xyz) * 0.38);',
+          '    bDispW += fall * radW * ampB * (vec3(0.0, 0.55, 0.0) + normalize(bd.xyz) * 0.55);',
           '  }',
           '#ifdef USE_INSTANCING',
           '  transformed += transpose(mat3(instanceMatrix)) * bDispW / max(dot(instanceMatrix[0].xyz, instanceMatrix[0].xyz), 1e-4);',
@@ -705,7 +705,7 @@ function init() {
           '  for (int ci = 0; ci < 12; ci++) {',
           '    float cw = uSnowClear[ci].w;',
           '    if (cw <= 0.001) continue;',
-          '    float f = 1.0 - smoothstep(0.0, 2.0, distance(vWorldPosP, uSnowClear[ci].xyz));',
+          '    float f = 1.0 - smoothstep(0.0, 2.4, distance(vWorldPosP, uSnowClear[ci].xyz));',
           '    clearW = max(clearW, cw * f);',
           '  }',
           '  diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.035, 0.065, 0.11), clamp(clearW, 0.0, 1.0) * snowMask);'
@@ -1224,7 +1224,7 @@ function init() {
     if (_swipe.lengthSq() < 1e-8) _swipe.set(0, 0.2, 0);
     _swipe.normalize();
 
-    const strength = Math.min(1.25, Math.max(0.45, Math.hypot(dx, dy) * 120) * (power || 1));
+    const strength = Math.min(1.6, Math.max(0.7, Math.hypot(dx, dy) * 150) * (power || 1));
     let bestT = Infinity, bestTree = null, bestX = 0, bestY = 0, bestZ = 0;
     for (let k = 0; k < swayTrees.length; k++) {
       const t = swayTrees[k];
