@@ -666,7 +666,7 @@ function init() {
       shader.uniforms.uBranchCount = branchUniforms.uBranchCount;
       shader.uniforms.uClearCount = branchUniforms.uClearCount;
 
-      shader.vertexShader = 'uniform vec4 uBranchPos[10];\nuniform vec4 uBranchDir[10];\nuniform vec4 uSnowClear[16];\nuniform int uBranchCount;\nuniform int uClearCount;\nvarying vec3 vWorldPosP;\nvarying float vNrmY;\n' + shader.vertexShader;
+      shader.vertexShader = 'uniform vec4 uBranchPos[10];\nuniform vec4 uBranchDir[10];\nuniform vec4 uSnowClear[16];\nuniform int uBranchCount;\nuniform int uClearCount;\nvarying vec3 vWorldPosP;\nvarying float vNrmY;\nvarying vec3 vWNrm;\n' + shader.vertexShader;
       shader.vertexShader = shader.vertexShader.replace(
         '#include <begin_vertex>',
         [
@@ -677,57 +677,67 @@ function init() {
           '  vec4 wpB = modelMatrix * vec4(transformed, 1.0);',
           '#endif',
           '  vec3 bDispW = vec3(0.0);',
-          '  float radW = smoothstep(0.12, 0.65, length(position.xz));',
+          '  float radW = smoothstep(0.2, 1.0, length(position.xz));',
+          '  float bestW = 0.0;',
+          '  vec3 bestDir = vec3(0.0, 1.0, 0.0);',
           '  for (int bi = 0; bi < 10; bi++) {',
           '    if (bi >= uBranchCount) break;',
           '    float ampB = uBranchPos[bi].w;',
           '    if (ampB <= 0.0001) continue;',
           '    vec4 bd = uBranchDir[bi];',
-          '    float fall = 1.0 - smoothstep(bd.w * 0.35, bd.w, distance(wpB.xyz, uBranchPos[bi].xyz));',
+          '    float fall = 1.0 - smoothstep(bd.w * 0.4, bd.w, distance(wpB.xyz, uBranchPos[bi].xyz));',
           '    if (fall <= 0.0) continue;',
-          '    bDispW += fall * radW * ampB * (vec3(0.0, 0.95, 0.0) + normalize(bd.xyz) * 0.95);',
+          '    float wgt = fall * radW * ampB;',
+          '    if (wgt > bestW) { bestW = wgt; bestDir = normalize(bd.xyz); }',
+          '  }',
+          '  if (bestW > 0.0) {',
+          '    float capped = min(bestW, 1.0) * 0.10;',
+          '    bDispW = capped * normalize(vec3(bestDir.x, 0.55, bestDir.z));',
           '  }',
           '#ifdef USE_INSTANCING',
           '  transformed += transpose(mat3(instanceMatrix)) * bDispW / max(dot(instanceMatrix[0].xyz, instanceMatrix[0].xyz), 1e-4);',
           '#endif',
-          '  float clearV = 0.0;',
-          '  for (int ci = 0; ci < 16; ci++) {',
-          '    if (ci >= uClearCount) break;',
-          '    float cw = uSnowClear[ci].w;',
-          '    if (cw <= 0.001) continue;',
-          '    float cf = 1.0 - smoothstep(0.0, 2.8, distance(wpB.xyz, uSnowClear[ci].xyz));',
-          '    clearV = max(clearV, cw * cf);',
-          '  }',
-          '  if (clearV > 0.001 && normal.y > 0.18) {',
-          '    float invS = inversesqrt(max(dot(instanceMatrix[0].xyz, instanceMatrix[0].xyz), 1e-6));',
-          '    transformed -= normal * (0.46 * clearV * invS);',
-          '    transformed.y -= 0.24 * clearV * invS;',
-          '  }',
           '#ifdef USE_INSTANCING',
           '  vWorldPosP = (modelMatrix * instanceMatrix * vec4(transformed, 1.0)).xyz;',
           '#else',
           '  vWorldPosP = (modelMatrix * vec4(transformed, 1.0)).xyz;',
           '#endif',
-          '  vNrmY = normal.y;'
+          '  vNrmY = normal.y;',
+          '#ifdef USE_INSTANCING',
+          '  vWNrm = normalize(mat3(modelMatrix) * mat3(instanceMatrix) * normal);',
+          '#else',
+          '  vWNrm = normalize(mat3(modelMatrix) * normal);',
+          '#endif'
         ].join('\n')
       );
 
-      shader.fragmentShader = 'uniform vec4 uSnowClear[16];\nuniform int uClearCount;\nvarying vec3 vWorldPosP;\nvarying float vNrmY;\n' + shader.fragmentShader;
+      shader.fragmentShader = 'uniform vec4 uSnowClear[16];\nuniform int uClearCount;\nvarying vec3 vWorldPosP;\nvarying float vNrmY;\nvarying vec3 vWNrm;\n' + shader.fragmentShader;
       shader.fragmentShader = shader.fragmentShader.replace(
         '#include <map_fragment>',
         [
           '#include <map_fragment>',
           '  float lumS = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));',
-          '  float snowMask = smoothstep(0.2, 0.6, vNrmY) * smoothstep(0.25, 0.6, lumS);',
+          '  float snowMask = smoothstep(0.2, 0.6, vWNrm.y) * smoothstep(0.25, 0.6, lumS);',
           '  float clearW = 0.0;',
+          '  float clearD = 1e9;',
           '  for (int ci = 0; ci < 16; ci++) {',
           '    if (ci >= uClearCount) break;',
           '    float cw = uSnowClear[ci].w;',
           '    if (cw <= 0.001) continue;',
-          '    float f = 1.0 - smoothstep(0.0, 2.8, distance(vWorldPosP, uSnowClear[ci].xyz));',
-          '    clearW = max(clearW, cw * f);',
+          '    float ddc = distance(vWorldPosP, uSnowClear[ci].xyz);',
+          '    float f = 1.0 - smoothstep(0.35, 1.15, ddc);',
+          '    if (cw * f > clearW) { clearW = cw * f; clearD = ddc; }',
           '  }',
-          '  diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.025, 0.055, 0.045), clamp(clearW, 0.0, 1.0) * snowMask);'
+          '#ifdef SNOW_BASE_LAYER',
+          '  diffuseColor.rgb = mix(diffuseColor.rgb, mix(vec3(0.03, 0.05, 0.035), diffuseColor.rgb * 0.32, 0.45), snowMask);',
+          '#elif defined(SNOW_FLAT_DARK)',
+          '  diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.03, 0.05, 0.035), clamp(clearW, 0.0, 1.0) * snowMask);',
+          '#else',
+          '  if (snowMask < 0.02) discard;',
+          '  float dth = fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453);',
+          '  float thr = clearW * (1.0 - smoothstep(0.35, 1.15, clearD));',
+          '  if (dth < thr) discard;',
+          '#endif'
         ].join('\n')
       );
     };
@@ -749,7 +759,10 @@ function init() {
         mat.needsUpdate = true;
       }
       mat = snowLevelMaterial(mat);
-      parts.push({ geo: g, mat: mat, local: o.matrixWorld.clone() });
+      const dual = heightBase >= 12;
+      mat.defines = Object.assign({}, mat.defines, dual ? { SNOW_SNOW_LAYER: '' } : { SNOW_FLAT_DARK: '' });
+      mat.needsUpdate = true;
+      parts.push({ geo: g, mat: mat, local: o.matrixWorld.clone(), dual: dual });
     });
     const b = boxOf(proto);
     const s = heightBase / Math.max(0.0001, b.size.y);
@@ -759,12 +772,25 @@ function init() {
     spots.forEach(function (sp) {
       parts.forEach(function (p) {
         if (!p.inst) {
+          if (!p.dual) { p.inst = new THREE.InstancedMesh(p.geo, p.mat, spots.length); p.inst.frustumCulled = false; p.inst.castShadow = true; p.inst.receiveShadow = false; root.add(p.inst); models.instances++; return; }
+          const baseMat = p.mat.clone();
+          baseMat.defines = Object.assign({}, baseMat.defines, { SNOW_BASE_LAYER: '' });
+          baseMat.onBeforeCompile = p.mat.onBeforeCompile;
+          baseMat.customProgramCacheKey = function () { return 'branchSpringBaseV1'; };
+          baseMat.needsUpdate = true;
           p.inst = new THREE.InstancedMesh(p.geo, p.mat, spots.length);
           p.inst.frustumCulled = false;
           p.inst.castShadow = true;
-          p.inst.receiveShadow = false;   /* убирает чёрные трещины самозатенения на лапах */
+          p.inst.receiveShadow = false;
+          p.inst.renderOrder = 2;
+          p.inst2 = new THREE.InstancedMesh(p.geo, baseMat, spots.length);
+          p.inst2.frustumCulled = false;
+          p.inst2.castShadow = true;
+          p.inst2.receiveShadow = false;
+          p.inst2.renderOrder = 1;
+          root.add(p.inst2);
           root.add(p.inst);
-          models.instances++;
+          models.instances += 2;
         }
       });
     });
@@ -785,6 +811,7 @@ function init() {
       parts.forEach(function (p) {
         mtx.multiplyMatrices(place, p.local);
         p.inst.setMatrixAt(i, mtx);
+        if (p.inst2) p.inst2.setMatrixAt(i, mtx);
       });
       const treeH = heightBase * sp.s;
       swayTrees.push({
@@ -796,7 +823,7 @@ function init() {
       });
       contactShadow(sp.x, sp.z, (shadowMul || 5.4) * sp.s, 0.6, 3.2);
     });
-    parts.forEach(function (p) { p.inst.instanceMatrix.needsUpdate = true; });
+    parts.forEach(function (p) { p.inst.instanceMatrix.needsUpdate = true; if (p.inst2) p.inst2.instanceMatrix.needsUpdate = true; });
     scene.add(root);
     models.trees += spots.length;
   }
@@ -1137,9 +1164,9 @@ function init() {
   const shedGeo = new THREE.BufferGeometry();
   shedGeo.setAttribute('position', new THREE.BufferAttribute(shedPos, 3));
   const shedMat = new THREE.PointsMaterial({
-    size: 0.90,
-    map: radialTex(64, [[0, 'rgba(255,255,255,1)'], [0.45, 'rgba(255,255,255,0.95)'], [0.75, 'rgba(245,250,255,0.55)'], [1, 'rgba(255,255,255,0)']]),
-    color: 0xf4f9ff, transparent: true, opacity: 0.95,
+    size: 0.36,
+    map: radialTex(48, [[0, 'rgba(255,255,255,1)'], [0.55, 'rgba(255,255,255,0.9)'], [0.8, 'rgba(255,255,255,0.35)'], [1, 'rgba(255,255,255,0)']]),
+    color: 0xeaf4ff, transparent: true, opacity: 0.95,
     depthWrite: false, sizeAttenuation: true, alphaTest: 0.02
   });
   const shedPts = new THREE.Points(shedGeo, shedMat);
@@ -1165,10 +1192,10 @@ function init() {
     let m = 0;
     for (let i = 0; i < CLEAR_N; i++) {
       const c = clearSlots[i];
-      if (c.age > 5.5) continue;
+      if (c.age > 6.2) continue;
       const d = Math.hypot(x - c.x, y - c.y, z - c.z);
       const f = 1 - Math.min(1, d / 2.0);
-      const cwNow = c.age < 2.0 ? 1.0 : Math.max(0, 1 - (c.age - 2.0) / 3.5);
+      const cwNow = c.age < 0.18 ? c.age / 0.18 : (c.age < 2.68 ? 1.0 : Math.max(0, 1 - (c.age - 2.68) / 3.5));
       m = Math.max(m, cwNow * f);
     }
     return m;
@@ -1186,9 +1213,9 @@ function init() {
     let clearUsed = 0, branchUsed = 0;
     for (let i = 0; i < CLEAR_N; i++) {
       const c = clearSlots[i];
-      if (c.age > 5.5) { uSnowClearArr[i].w = 0; continue; }
+      if (c.age > 6.2) { uSnowClearArr[i].w = 0; continue; }
       c.age += dt;
-      const cwRegrow = c.age < 2.0 ? 1.0 : Math.max(0, 1 - (c.age - 2.0) / 3.5);
+      const cwRegrow = c.age < 0.18 ? c.age / 0.18 : (c.age < 2.68 ? 1.0 : Math.max(0, 1 - (c.age - 2.68) / 3.5));
       uSnowClearArr[i].set(c.x, c.y, c.z, cwRegrow);
       clearUsed = Math.max(clearUsed, i + 1);
     }
@@ -1205,10 +1232,9 @@ function init() {
       const i = shedCur; shedCur = (shedCur + 1) % SHED;
       const ang = Math.random() * Math.PI * 2;
       const rr = Math.sqrt(Math.random()) * 0.9;
-      const camOff = 0.6 + Math.random() * 1.0;      /* сдвиг к камере, чтобы комки не тонули в ветках */
-      shedPos[i * 3] = hit.x - _rayD.x * camOff + Math.cos(ang) * rr;
-      shedPos[i * 3 + 1] = hit.y - _rayD.y * camOff + (Math.random() - 0.35) * 0.6;
-      shedPos[i * 3 + 2] = hit.z - _rayD.z * camOff + Math.sin(ang) * rr;
+      shedPos[i * 3] = hit.x + Math.cos(ang) * rr * 0.6;
+      shedPos[i * 3 + 1] = hit.y + (Math.random() - 0.35) * 0.5;
+      shedPos[i * 3 + 2] = hit.z + Math.sin(ang) * rr * 0.6;
       shedVel[i * 3] = dir.x * 0.9 + (Math.random() - 0.5) * 0.5;
       shedVel[i * 3 + 1] = 0.35 - Math.random() * 0.2;
       shedVel[i * 3 + 2] = dir.z * 0.9 + (Math.random() - 0.5) * 0.5;
@@ -1427,6 +1453,7 @@ function init() {
     camera.aspect = W / H;
     camera.fov = W < 700 ? 58 : 46;
     camera.updateProjectionMatrix();
+    renderer.render(scene, camera);   /* без мигания передних елей при ресайзе */
   }
 
   if ('ResizeObserver' in window) {
