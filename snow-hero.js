@@ -700,8 +700,8 @@ function init() {
           '  }',
           '  if (clearV > 0.001 && normal.y > 0.18) {',
           '    float invS = inversesqrt(max(dot(instanceMatrix[0].xyz, instanceMatrix[0].xyz), 1e-6));',
-          '    transformed -= normal * (0.34 * clearV * invS);',
-          '    transformed.y -= 0.18 * clearV * invS;',
+          '    transformed -= normal * (0.46 * clearV * invS);',
+          '    transformed.y -= 0.24 * clearV * invS;',
           '  }',
           '#ifdef USE_INSTANCING',
           '  vWorldPosP = (modelMatrix * instanceMatrix * vec4(transformed, 1.0)).xyz;',
@@ -1205,9 +1205,10 @@ function init() {
       const i = shedCur; shedCur = (shedCur + 1) % SHED;
       const ang = Math.random() * Math.PI * 2;
       const rr = Math.sqrt(Math.random()) * 0.9;
-      shedPos[i * 3] = hit.x + Math.cos(ang) * rr;
-      shedPos[i * 3 + 1] = hit.y + (Math.random() - 0.35) * 0.6;
-      shedPos[i * 3 + 2] = hit.z + Math.sin(ang) * rr;
+      const camOff = 0.6 + Math.random() * 1.0;      /* сдвиг к камере, чтобы комки не тонули в ветках */
+      shedPos[i * 3] = hit.x - _rayD.x * camOff + Math.cos(ang) * rr;
+      shedPos[i * 3 + 1] = hit.y - _rayD.y * camOff + (Math.random() - 0.35) * 0.6;
+      shedPos[i * 3 + 2] = hit.z - _rayD.z * camOff + Math.sin(ang) * rr;
       shedVel[i * 3] = dir.x * 0.9 + (Math.random() - 0.5) * 0.5;
       shedVel[i * 3 + 1] = 0.35 - Math.random() * 0.2;
       shedVel[i * 3 + 2] = dir.z * 0.9 + (Math.random() - 0.5) * 0.5;
