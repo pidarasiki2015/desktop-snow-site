@@ -359,7 +359,7 @@ function init() {
         'vHmUv = uv;',
         'float hDef = texture2D( uHm, uv ).r;',
         'vDef = hDef;',
-        'float edgeMask = smoothstep(0.0, 0.06, uv.x) * (1.0 - smoothstep(0.94, 1.0, uv.x)) * smoothstep(0.0, 0.06, uv.y) * (1.0 - smoothstep(0.94, 1.0, uv.y));',
+        'float edgeMask = smoothstep(0.05, 0.18, uv.x) * (1.0 - smoothstep(0.82, 0.95, uv.x)) * smoothstep(0.05, 0.18, uv.y) * (1.0 - smoothstep(0.82, 0.95, uv.y));',
         'transformed.y += hDef * uAmp * edgeMask;',
         'vWPos = ( modelMatrix * vec4( transformed, 1.0 ) ).xyz;'
       ].join('\n')
@@ -383,7 +383,7 @@ function init() {
         '  float dZ = texture2D(uHm, vHmUv + vec2(0.0, texel.y)).r - texture2D(uHm, vHmUv - vec2(0.0, texel.y)).r;',
         '  float wx = (uFieldW / 512.0) * 2.0;',
         '  float wz = ((uNear - uFar) / 512.0) * 2.0;',
-        '  float edgeMask = smoothstep(0.0, 0.06, vHmUv.x) * (1.0 - smoothstep(0.94, 1.0, vHmUv.x)) * smoothstep(0.0, 0.06, vHmUv.y) * (1.0 - smoothstep(0.94, 1.0, vHmUv.y));',
+        '  float edgeMask = smoothstep(0.05, 0.18, vHmUv.x) * (1.0 - smoothstep(0.82, 0.95, vHmUv.x)) * smoothstep(0.05, 0.18, vHmUv.y) * (1.0 - smoothstep(0.82, 0.95, vHmUv.y));',
         '  vec3 nW = normalize(vWNrm + vec3(-dX / wx * 1.5, 0.0, dZ / wz * 1.5) * edgeMask);',
         '  vec2 mp = vWPos.xz * 26.0;',
         '  float fw = max(fwidth(mp.x), fwidth(mp.y));',
@@ -689,7 +689,7 @@ function init() {
 
   /* ---------- точки для леса, скал и гор ---------- */
 
-  const CLIFF_X = -16, CLIFF_Z = -54;
+  const CLIFF_X = -22.5, CLIFF_Z = -52;
   const CLIFF_TOP_Y = terrainHeight(CLIFF_X, CLIFF_Z) + 3.5;
   const CATH_H = 13.0;
 
@@ -745,6 +745,20 @@ function init() {
     return out;
   }
 
+  /* ели у правого подножия утёса: прикрывают переход скалы в долину */
+  function cliffFootRow(seed, count) {
+    const rnd = rand(seed);
+    const out = [];
+    let guard = 0;
+    while (out.length < count && guard++ < 200) {
+      const x = -13.5 + rnd() * 6.5;
+      const z = -46 - rnd() * 6;
+      if (Math.hypot(x - CLIFF_X, z - CLIFF_Z) < 7) continue;
+      out.push({ x: x, z: z, s: 0.9 + rnd() * 0.25, r: rnd() * Math.PI * 2 });
+    }
+    return out;
+  }
+
   /* ели в дымке у подножия утёса и в разрыве до гор */
   function valleyRow(seed, count) {
     const rnd = rand(seed);
@@ -791,6 +805,7 @@ function init() {
     instanceTrees(gltf.scene, midGroup(103, 5, 1, -28, -52), 11.0);  /* правый средний план */
     instanceTrees(gltf.scene, baseRow(104, 4), 9.5, 0.55);           /* подножие гор, центр-право */
     instanceTrees(gltf.scene, cliffRow(105, 5), 10.0, 0.5);          /* у основания утёса */
+    instanceTrees(gltf.scene, cliffFootRow(110, 2), 9.8, 0.5);       /* правое подножие */
     instanceTrees(gltf.scene, frameRow(106, -1, 2), 13.5, 0.9);      /* ели-рамки слева */
     instanceTrees(gltf.scene, frameRow(107, 1, 2), 13.5, 0.9);       /* ели-рамки справа */
     instanceTrees(gltf.scene, valleyRow(108, 3), 10.0, 0.55);        /* дымка у подножия */
@@ -807,6 +822,7 @@ function init() {
     instanceTrees(gltf.scene, midGroup(203, 5, 1, -26, -50), 9.5);
     instanceTrees(gltf.scene, baseRow(204, 4), 8.5, 0.5);
     instanceTrees(gltf.scene, cliffRow(205, 5), 9.0, 0.45);
+    instanceTrees(gltf.scene, cliffFootRow(210, 2), 9.0, 0.45);
     instanceTrees(gltf.scene, frameRow(206, -1, 2), 12.0, 0.85);
     instanceTrees(gltf.scene, frameRow(207, 1, 2), 12.0, 0.85);
     instanceTrees(gltf.scene, valleyRow(208, 3), 9.5, 0.5);
@@ -819,13 +835,13 @@ function init() {
 
   loader.load('assets/models/cathedral-cliff.glb?v=3', function (gltf) {
     models.loaded++;
-    dimMaterials(gltf.scene, 0xffffff, { keepNormals: true, roughness: 0.9, env: 0.25 });
+    dimMaterials(gltf.scene, 0xffffff, { roughness: 0.9, env: 0.25 });
     const root = gltf.scene;
     const b = boxOf(root);
     const CLIFF_H = 16;
     const sc = CLIFF_H / Math.max(0.0001, b.size.y);
     root.scale.setScalar(sc);
-    root.scale.x *= 1.35; root.scale.z *= 1.35;   /* широкая скальная полка */
+    root.scale.x *= 1.12; root.scale.z *= 1.12;   /* узкая полка строго под собором */
     const b2 = boxOf(root);
     root.position.y = CLIFF_TOP_Y - b2.box.max.y;   /* вершина ровно под фундамент */
     const holder = new THREE.Group();
@@ -839,7 +855,7 @@ function init() {
     });
     scene.add(holder);
     models.cliffTop = Math.round(CLIFF_TOP_Y * 100) / 100;
-    contactShadow(CLIFF_X, CLIFF_Z, 26, 0.55, 2.4);
+    contactShadow(CLIFF_X, CLIFF_Z, 21, 0.55, 2.4);
     renderer.shadowMap.needsUpdate = true;
     if (STILL) renderOnce();
   }, undefined, function () { models.failed.push('cathedral-cliff'); });
@@ -897,7 +913,7 @@ function init() {
 
   loader.load('assets/models/mountain-range.glb?v=3', function (gltf) {
     models.loaded++;
-    dimMaterials(gltf.scene, 0xffffff, { keepNormals: true, roughness: 0.9, env: 0.25 });
+    dimMaterials(gltf.scene, 0xffffff, { roughness: 0.9, env: 0.25 });
     const proto = gltf.scene;
     /* один раз осветляем общий материал: клоны делят его на всех */
     proto.traverse(function (o) {
@@ -908,10 +924,10 @@ function init() {
     const b = boxOf(proto);
     const s = 22 / Math.max(0.0001, b.size.y);
     const spots = [
-      { x: -64, z: -86, mul: 1.15, r: 0.18 },
-      { x: -21, z: -93, mul: 1.3, r: -0.1 },
-      { x: 21, z: -89, mul: 1.25, r: 0.22 },
-      { x: 64, z: -84, mul: 1.1, r: 0.4 }
+      { x: -64, z: -92, mul: 1.15, r: 0.18 },
+      { x: -21, z: -92, mul: 1.3, r: -0.1 },
+      { x: 21, z: -92, mul: 1.25, r: 0.22 },
+      { x: 64, z: -92, mul: 1.1, r: 0.4 }
     ];
     spots.forEach(function (sp) {
       const inst = proto.clone(true);
@@ -920,7 +936,7 @@ function init() {
       inst.rotation.y = sp.r;
       inst.position.set(sp.x, 0, sp.z);
       const bb = new THREE.Box3().setFromObject(inst);
-      inst.position.y = -3 - bb.min.y;         /* основание под снегом */
+      inst.position.y = -7.5 - bb.min.y;       /* ниже на 4.5: только силуэт в дымке */
       scene.add(inst);
     });
     models.mountains = spots.length;
@@ -1063,8 +1079,8 @@ function init() {
   const rayDir = new THREE.Vector3();
   const rayTmp = new THREE.Vector3();
 
-  function clampHm(u, v) {
-    return [Math.min(0.98, Math.max(0.02, u)), Math.min(0.98, Math.max(0.02, v))];
+  function inStampZone(u, v) {
+    return u >= 0.10 && u <= 0.90 && v >= 0.10 && v <= 0.90;
   }
 
   function projectToSnow(ndcX, ndcY) {
@@ -1078,7 +1094,7 @@ function init() {
       z = camera.position.z + rayDir.z * t;
       if (z > NEAR_Z || z < FAR_Z || Math.abs(x) > FIELD_W * 0.5) return null;
       /* рисуем только в центральной долине: боковые склоны и дальний вал не интерактивны */
-      if (Math.abs(x) > 38 || z < -52) return null;
+      if (Math.abs(x) > 24 || z < -52) return null;
       h = terrainHeight(x, z);
       t = (h - camera.position.y) / rayDir.y;
     }
@@ -1102,13 +1118,11 @@ function init() {
     pointer.inside = true;
 
     const uv = projectToSnow(nx, ny);
-    if (!uv) { prevUv = null; return; }
+    if (!uv || !inStampZone(uv.u, uv.v)) { prevUv = null; return; }
 
     if (prevUv && simOK) {
-      const a = clampHm(prevUv.u, prevUv.v);
-      const b = clampHm(uv.u, uv.v);
-      segA.set(a[0], a[1]);
-      segB.set(b[0], b[1]);
+      segA.set(prevUv.u, prevUv.v);
+      segB.set(uv.u, uv.v);
       hasSegment = true;
       spawnDust(cursorPt.x, cursorPt.y, cursorPt.z, 2);
     }
@@ -1276,16 +1290,13 @@ function init() {
         const n = steps || 10;
         for (let i = 0; i < n; i++) {
           const tA2 = i / n, tB2 = (i + 1) / n;
-          const pa = clampHm(
-            (x0 + (x1 - x0) * tA2) / FIELD_W + 0.5,
-            (z0 + (z1 - z0) * tA2 - NEAR_Z) / (FAR_Z - NEAR_Z)
-          );
-          const pb = clampHm(
-            (x0 + (x1 - x0) * tB2) / FIELD_W + 0.5,
-            (z0 + (z1 - z0) * tB2 - NEAR_Z) / (FAR_Z - NEAR_Z)
-          );
-          segA.set(pa[0], pa[1]);
-          segB.set(pb[0], pb[1]);
+          const uA = (x0 + (x1 - x0) * tA2) / FIELD_W + 0.5;
+          const vA = (z0 + (z1 - z0) * tA2 - NEAR_Z) / (FAR_Z - NEAR_Z);
+          const uB = (x0 + (x1 - x0) * tB2) / FIELD_W + 0.5;
+          const vB = (z0 + (z1 - z0) * tB2 - NEAR_Z) / (FAR_Z - NEAR_Z);
+          if (!inStampZone(uA, vA) || !inStampZone(uB, vB)) continue;
+          segA.set(uA, vA);
+          segB.set(uB, vB);
           hasSegment = true;
           stepSim(0.016);
         }
@@ -1299,10 +1310,9 @@ function init() {
         const ny = -((py - rect.top) / rect.height) * 2 + 1;
         const uv = projectToSnow(nx, ny);
         if (!uv) return 'miss';
-        const ca = clampHm(uv.u - 0.004, uv.v);
-        const cb = clampHm(uv.u + 0.004, uv.v);
-        segA.set(ca[0], ca[1]);
-        segB.set(cb[0], cb[1]);
+        if (!inStampZone(uv.u, uv.v)) return 'outside';
+        segA.set(uv.u - 0.004, uv.v);
+        segB.set(uv.u + 0.004, uv.v);
         hasSegment = true;
         stepSim(0.016);
         renderOnce();
