@@ -9,6 +9,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
+import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 
 const canvas = document.getElementById('snowfield');
 if (canvas) init();
@@ -43,10 +44,13 @@ function init() {
   renderer.setClearColor(0x03060c, 1);
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.05;
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.shadowMap.autoUpdate = false;   /* сцена статична: одна карта на загрузку */
 
   const scene = new THREE.Scene();
-  const FOG = new THREE.Color(0x091526);
-  const FOG_DENSITY = 0.017;
+  const FOG = new THREE.Color(0x07111f);
+  const FOG_DENSITY = 0.018;
   scene.fog = new THREE.FogExp2(FOG.getHex(), FOG_DENSITY);
 
   const camera = new THREE.PerspectiveCamera(46, 1, 0.1, 400);
@@ -58,14 +62,24 @@ function init() {
   const CAM_QUAT = camera.quaternion.clone();
 
   /* низкий скользящий лунный свет + деликатная небесная подсветка */
-  const MOON_DIR = new THREE.Vector3(-24, 20, 9).normalize();
-  const moonLight = new THREE.DirectionalLight(0xcbdff7, 1.45);
+  const MOON_DIR = new THREE.Vector3(-28, 19, -24).normalize();
+  const moonLight = new THREE.DirectionalLight(0xb8d8ff, 2.1);
   moonLight.position.copy(MOON_DIR).multiplyScalar(70);
+  moonLight.castShadow = true;
+  moonLight.shadow.mapSize.set(1024, 1024);
+  moonLight.shadow.camera.near = 20;
+  moonLight.shadow.camera.far = 120;
+  moonLight.shadow.camera.left = -42;
+  moonLight.shadow.camera.right = 42;
+  moonLight.shadow.camera.top = 34;
+  moonLight.shadow.camera.bottom = -20;
+  moonLight.shadow.bias = -0.0012;
+  moonLight.shadow.normalBias = 0.05;
   scene.add(moonLight);
   const hemi = new THREE.HemisphereLight(0x4c74a6, 0x1b3252, 0.65);
   scene.add(hemi);
   /* заполняющий свет: поднимает теневые стороны башни и елей */
-  const fill = new THREE.DirectionalLight(0x7ea3cd, 0.32);
+  const fill = new THREE.DirectionalLight(0x8fb0d6, 0.6);
   fill.position.set(20, 11, -18);
   scene.add(fill);
 
@@ -364,7 +378,7 @@ function init() {
       uniforms: {
         uTop: { value: new THREE.Color(0x02040a) },
         uMid: { value: new THREE.Color(0x101d2e) },
-        uBottom: { value: new THREE.Color(0x091526) },
+        uBottom: { value: new THREE.Color(0x07111f) },
         uMoonDir: { value: new THREE.Vector3(-0.52, 0.24, -0.82) },
         uGlow: { value: new THREE.Color(0x35597f) }
       },
@@ -452,19 +466,58 @@ function init() {
   draco.setDecoderPath('https://unpkg.com/three@0.160.0/examples/jsm/libs/draco/');
   loader.setDRACOLoader(draco);
 
+  /* плавные нормали: усредняем по совпадающим позициям (Rodin отдаёт фасетку) */
+  function smoothNormals(geo) {
+    const pos = geo.attributes.position;
+    const nrm = geo.attributes.normal;
+    if (!pos) return geo;
+    if (!nrm) { geo.computeVertexNormals(); return geo; }
+    const keyOf = function (i) {
+      return Math.round(pos.getX(i) * 2000) + ',' + Math.round(pos.getY(i) * 2000) + ',' + Math.round(pos.getZ(i) * 2000);
+    };
+    const buckets = new Map();
+    for (let i = 0; i < pos.count; i++) {
+      const k = keyOf(i);
+      let arr = buckets.get(k);
+      if (!arr) { arr = []; buckets.set(k, arr); }
+      arr.push(i);
+    }
+    const out = new Float32Array(pos.count * 3);
+    buckets.forEach(function (list) {
+      let x = 0, y = 0, z = 0;
+      for (let j = 0; j < list.length; j++) {
+        const i = list[j];
+        x += nrm.getX(i); y += nrm.getY(i); z += nrm.getZ(i);
+      }
+      const l = Math.sqrt(x * x + y * y + z * z) || 1;
+      x /= l; y /= l; z /= l;
+      for (let j = 0; j < list.length; j++) {
+        const i = list[j];
+        out[i * 3] = x; out[i * 3 + 1] = y; out[i * 3 + 2] = z;
+      }
+    });
+    geo.setAttribute('normal', new THREE.BufferAttribute(out, 3));
+    return geo;
+  }
+
   function dimMaterials(root, tint) {
     root.traverse(function (o) {
       if (!o.isMesh) return;
+      if (o.geometry) smoothNormals(o.geometry);
       const mats = Array.isArray(o.material) ? o.material : [o.material];
       mats.forEach(function (m) {
         if (!m) return;
+        if ('flatShading' in m) m.flatShading = false;
         if (m.color) m.color.multiplyScalar(0.92);
         if ('roughness' in m) m.roughness = 0.85;
         if ('metalness' in m) { m.metalness = 0.05; m.metalnessMap = null; }
         if (m.emissive && m.emissive.getHex() !== 0) m.emissive.setHex(0x000000);
         if ('envMapIntensity' in m) m.envMapIntensity = 0.0;
         m.fog = true;
+        m.needsUpdate = true;
       });
+      o.castShadow = true;
+      o.receiveShadow = true;
     });
     return root;
   }
@@ -483,13 +536,20 @@ function init() {
     [1, 'rgba(2, 5, 10, 0)']
   ]);
   const contactGeo = new THREE.PlaneGeometry(1, 1);
-  function contactShadow(x, z, size, op) {
+  const SHADOW_DIR_X = -MOON_DIR.x, SHADOW_DIR_Z = -MOON_DIR.z;
+  const SHADOW_LEN = Math.hypot(SHADOW_DIR_X, SHADOW_DIR_Z) || 1;
+  const SHADOW_ANGLE = Math.atan2(SHADOW_DIR_X / SHADOW_LEN, SHADOW_DIR_Z / SHADOW_LEN);
+
+  function contactShadow(x, z, size, op, stretch) {
+    const st = stretch || 2.6;
     const m = new THREE.Mesh(contactGeo, new THREE.MeshBasicMaterial({
       map: contactTex, transparent: true, depthWrite: false, opacity: op, color: 0xffffff
     }));
     m.rotation.x = -Math.PI / 2;
-    m.position.set(x, terrainHeight(x, z) + 0.06, z);
-    m.scale.set(size, size, 1);
+    m.rotation.z = -SHADOW_ANGLE;
+    m.position.set(x + (SHADOW_DIR_X / SHADOW_LEN) * size * 0.22, terrainHeight(x, z) + 0.07,
+                   z + (SHADOW_DIR_Z / SHADOW_LEN) * size * 0.22);
+    m.scale.set(size * 0.85, size * st, 1);
     scene.add(m);
   }
 
@@ -535,7 +595,7 @@ function init() {
         mtx.multiplyMatrices(place, p.local);
         p.inst.setMatrixAt(i, mtx);
       });
-      contactShadow(sp.x, sp.z, 4.6 * sp.s, 0.32);
+      contactShadow(sp.x, sp.z, 5.4 * sp.s, 0.6, 3.2);
     });
     parts.forEach(function (p) { p.inst.instanceMatrix.needsUpdate = true; });
     scene.add(root);
@@ -552,63 +612,114 @@ function init() {
       const z = -8 - rnd() * 32;
       if (Math.hypot(x + 15, z + 30) < minR) continue;
       if (Math.abs(x) < 7.5) continue;
+      /* не загораживаем собор: коридор перед фасадом */
+      if (x > -33 && x < -9 && z > -46) continue;
       out.push({ x: x, z: z, s: 0.7 + rnd() * 0.85, r: rnd() * Math.PI * 2 });
     }
     return out;
   }
 
-  loader.load('assets/models/tree-a.glb?v=3', function (gltf) {
+  loader.load('assets/models/snow-pine-a.glb', function (gltf) {
     models.loaded++;
     dimMaterials(gltf.scene, 0x8797ab);
-    instanceTrees(gltf.scene, treeSpots(11, 13, 9), 11.5);
+    instanceTrees(gltf.scene, treeSpots(11, 15, 12), 13.5);
+    renderer.shadowMap.needsUpdate = true;
     if (STILL) renderOnce();
-  }, undefined, function () { models.failed.push('tree-a'); });
+  }, undefined, function () { models.failed.push('snow-pine-a'); });
 
-  loader.load('assets/models/tree-b.glb?v=3', function (gltf) {
+  loader.load('assets/models/snow-pine-b.glb', function (gltf) {
     models.loaded++;
     dimMaterials(gltf.scene, 0x7f8fa4);
-    instanceTrees(gltf.scene, treeSpots(29, 11, 9), 10.0);
+    instanceTrees(gltf.scene, treeSpots(29, 13, 12), 11.5);
+    renderer.shadowMap.needsUpdate = true;
     if (STILL) renderOnce();
-  }, undefined, function () { models.failed.push('tree-b'); });
+  }, undefined, function () { models.failed.push('snow-pine-b'); });
 
-  loader.load('assets/models/tower.glb', function (gltf) {
+  loader.load('assets/models/gothic-cathedral.glb', function (gltf) {
     models.loaded++;
     dimMaterials(gltf.scene, 0x93a6bc);
+
     const root = gltf.scene;
     const b = boxOf(root);
-    const s = 15 / Math.max(0.0001, b.size.y);
-    root.scale.setScalar(s);
+    const CATH_H = 31;
+    const sc = CATH_H / Math.max(0.0001, b.size.y);
+    root.scale.setScalar(sc);
     const b2 = boxOf(root);
-    root.position.y -= b2.box.min.y + 0.4;
+    root.position.y -= b2.box.min.y + 1.6;   /* основание утоплено в снег */
+
     const holder = new THREE.Group();
     holder.add(root);
-    holder.position.set(-17, 0, -34);
-    holder.rotation.y = 0.42;
+    holder.position.set(-21, 0, -50);
+    holder.rotation.y = 0.30;
 
-    const glow = new THREE.Sprite(new THREE.SpriteMaterial({
-      map: radialTex(128, [[0, 'rgba(196, 226, 255, 0.95)'], [0.4, 'rgba(140, 188, 240, 0.35)'], [1, 'rgba(120, 170, 230, 0)']]),
-      transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, opacity: 0.5
+    /* витраж и окна: тёплый янтарный свет */
+    /* собор чуть светлее общего приглушения, чтобы силуэт отделялся от неба */
+    root.traverse(function (o) {
+      if (!o.isMesh) return;
+      const mm = Array.isArray(o.material) ? o.material : [o.material];
+      mm.forEach(function (m) { if (m && m.color) m.color.multiplyScalar(1.95); });
+    });
+
+    const warm = new THREE.Color(0xff9d3b);
+    let litParts = 0;
+    root.traverse(function (o) {
+      if (!o.isMesh) return;
+      const mats = Array.isArray(o.material) ? o.material : [o.material];
+      mats.forEach(function (m) {
+        if (!m) return;
+        if (/window|glass|rose|light|glow|vitr/i.test(m.name || '')) {
+          m.emissive = warm.clone();
+          m.emissiveIntensity = 1.6;
+          m.emissiveMap = m.map || null;
+          m.needsUpdate = true;
+          litParts++;
+        }
+      });
+    });
+    /* если материалы не названы — подсвечиваем верхнюю треть силуэта мягким свечением */
+    const windows = new THREE.Sprite(new THREE.SpriteMaterial({
+      map: radialTex(128, [[0, 'rgba(255, 178, 96, 1)'], [0.42, 'rgba(255, 146, 52, 0.42)'], [1, 'rgba(255, 120, 30, 0)']]),
+      transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, opacity: 0.95, fog: false
     }));
-    glow.scale.set(2.6, 3.4, 1);
-    glow.position.set(0, 8.2, 1.2);
-    holder.add(glow);
+    windows.scale.set(6.2, 8.6, 1);
+    windows.position.set(0, CATH_H * 0.38, 4.2);
+    holder.add(windows);
+    models.windowMats = litParts;
+
+    /* тёплый локальный свет у фасада */
+    const warmLight = new THREE.PointLight(0xff8c2a, 46, 40, 2);
+    warmLight.position.set(0, CATH_H * 0.34, 6.0);
+    holder.add(warmLight);
 
     scene.add(holder);
-    contactShadow(-17, -34, 13, 0.4);
+    contactShadow(-21, -50, 32, 0.62, 4.0);
+
+    /* тёплый отсвет витража на снегу перед фасадом */
+    const spillPos = new THREE.Vector3(-21, 0, -50).add(
+      new THREE.Vector3(0, 0, 6.5).applyAxisAngle(new THREE.Vector3(0, 1, 0), 0.30)
+    );
+    const spill = new THREE.Mesh(new THREE.PlaneGeometry(26, 18), new THREE.MeshBasicMaterial({
+      map: radialTex(128, [[0, 'rgba(255, 160, 70, 0.62)'], [0.45, 'rgba(255, 130, 40, 0.2)'], [1, 'rgba(255, 120, 30, 0)']]),
+      transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, opacity: 0.85, fog: false
+    }));
+    spill.rotation.x = -Math.PI / 2;
+    spill.position.set(spillPos.x, terrainHeight(spillPos.x, spillPos.z) + 0.09, spillPos.z);
+    scene.add(spill);
+    renderer.shadowMap.needsUpdate = true;
     if (STILL) renderOnce();
-  }, undefined, function () { models.failed.push('tower'); });
+  }, undefined, function () { models.failed.push('gothic-cathedral'); });
 
   loader.load('assets/models/ridge.glb', function (gltf) {
     models.loaded++;
-    dimMaterials(gltf.scene, 0x74879d);
+    dimMaterials(gltf.scene, 0x9db2c8);
     const root = gltf.scene;
     const b = boxOf(root);
     const s = 30 / Math.max(0.0001, b.size.y);
     root.scale.setScalar(s);
     const holder = new THREE.Group();
     holder.add(root);
-    holder.scale.set(4.2, 1, 1.5);
-    holder.position.set(-6, -11, -60);
+    holder.scale.set(5.0, 0.85, 1.7);
+    holder.position.set(-2, -1.6, -58);
     scene.add(holder);
     if (STILL) renderOnce();
   }, undefined, function () { models.failed.push('ridge'); });
@@ -652,8 +763,8 @@ function init() {
   const FL = softGL ? [200, 160, 90] : [450, 350, 200];
   const flakes = [];
   (function buildSnowfall() {
-    const sizes = [0.05, 0.09, 0.14];
-    const opacity = [0.5, 0.5, 0.42];
+    const sizes = [0.07, 0.11, 0.17];
+    const opacity = [0.6, 0.58, 0.5];
     const rnd = rand(313);
     for (let li = 0; li < 3; li++) {
       const n = FL[li];
