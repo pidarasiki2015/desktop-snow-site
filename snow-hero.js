@@ -630,7 +630,24 @@ function init() {
   }
 
   /* ели: все меши прототипа → InstancedMesh по варианту */
-  /* снег на лапах: attribute aSnowLevel + плавное потемнение хвои */
+  /* ---------- ветки: локальные импульсы (vertex) и зоны очистки снега (fragment) ---------- */
+
+  const BRANCH_N = 10, CLEAR_N = 12;
+  const uBranchPosArr = [];
+  const uBranchDirArr = [];
+  const uSnowClearArr = [];
+  for (let i = 0; i < BRANCH_N; i++) {
+    uBranchPosArr.push(new THREE.Vector4(0, 0, 0, 0));
+    uBranchDirArr.push(new THREE.Vector4(0, 1, 0, 2.2));
+  }
+  for (let i = 0; i < CLEAR_N; i++) uSnowClearArr.push(new THREE.Vector4(0, 0, 0, 0));
+  const branchUniforms = {
+    uBranchPos: { value: uBranchPosArr },
+    uBranchDir: { value: uBranchDirArr },
+    uSnowClear: { value: uSnowClearArr }
+  };
+
+  const swayTrees = [];
   const snowMats = [];
   function snowLevelMaterial(mat) {
     if (mat.__snowHook) return mat;
@@ -639,36 +656,64 @@ function init() {
     const prev = mat.onBeforeCompile;
     mat.onBeforeCompile = function (shader, renderer2) {
       if (prev) prev.call(mat, shader, renderer2);
-      if (shader.vertexShader.indexOf('aSnowLevel') !== -1) return;
+      if (shader.vertexShader.indexOf('uBranchPos') !== -1) return;
       mat.userData.shader = shader;
-      shader.vertexShader = 'attribute float aSnowLevel;\nvarying float vSnowLevel;\nvarying float vNrmY;\n' + shader.vertexShader;
+      shader.uniforms.uBranchPos = branchUniforms.uBranchPos;
+      shader.uniforms.uBranchDir = branchUniforms.uBranchDir;
+      shader.uniforms.uSnowClear = branchUniforms.uSnowClear;
+
+      shader.vertexShader = 'uniform vec4 uBranchPos[10];\nuniform vec4 uBranchDir[10];\nvarying vec3 vWorldPosP;\nvarying float vNrmY;\n' + shader.vertexShader;
       shader.vertexShader = shader.vertexShader.replace(
         '#include <begin_vertex>',
-        '#include <begin_vertex>\n  vSnowLevel = aSnowLevel;\n  vNrmY = normal.y;'
+        [
+          '#include <begin_vertex>',
+          '#ifdef USE_INSTANCING',
+          '  vec4 wpB = modelMatrix * instanceMatrix * vec4(transformed, 1.0);',
+          '#else',
+          '  vec4 wpB = modelMatrix * vec4(transformed, 1.0);',
+          '#endif',
+          '  vec3 bDispW = vec3(0.0);',
+          '  float radW = smoothstep(0.25, 1.1, length(position.xz));',
+          '  for (int bi = 0; bi < 10; bi++) {',
+          '    float ampB = uBranchPos[bi].w;',
+          '    if (ampB <= 0.0001) continue;',
+          '    vec4 bd = uBranchDir[bi];',
+          '    float fall = 1.0 - smoothstep(bd.w * 0.35, bd.w, distance(wpB.xyz, uBranchPos[bi].xyz));',
+          '    if (fall <= 0.0) continue;',
+          '    bDispW += fall * radW * ampB * (vec3(0.0, 0.32, 0.0) + normalize(bd.xyz) * 0.38);',
+          '  }',
+          '#ifdef USE_INSTANCING',
+          '  transformed += transpose(mat3(instanceMatrix)) * bDispW / max(dot(instanceMatrix[0].xyz, instanceMatrix[0].xyz), 1e-4);',
+          '#endif',
+          '#ifdef USE_INSTANCING',
+          '  vWorldPosP = (modelMatrix * instanceMatrix * vec4(transformed, 1.0)).xyz;',
+          '#else',
+          '  vWorldPosP = (modelMatrix * vec4(transformed, 1.0)).xyz;',
+          '#endif',
+          '  vNrmY = normal.y;'
+        ].join('\n')
       );
-      shader.fragmentShader = 'varying float vSnowLevel;\nvarying float vNrmY;\n' + shader.fragmentShader;
+
+      shader.fragmentShader = 'uniform vec4 uSnowClear[12];\nvarying vec3 vWorldPosP;\nvarying float vNrmY;\n' + shader.fragmentShader;
       shader.fragmentShader = shader.fragmentShader.replace(
         '#include <map_fragment>',
         [
           '#include <map_fragment>',
           '  float lumS = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));',
-          '  float snowMask = smoothstep(0.0, 0.35, vNrmY) * smoothstep(0.10, 0.5, lumS);',
-          '  float keep = clamp(vSnowLevel, 0.0, 1.0);',
-          '  diffuseColor.rgb = mix(vec3(0.035, 0.065, 0.11), diffuseColor.rgb, mix(1.0, keep, max(0.85, snowMask)));'
+          '  float snowMask = smoothstep(0.2, 0.6, vNrmY) * smoothstep(0.25, 0.6, lumS);',
+          '  float clearW = 0.0;',
+          '  for (int ci = 0; ci < 12; ci++) {',
+          '    float cw = uSnowClear[ci].w;',
+          '    if (cw <= 0.001) continue;',
+          '    float f = 1.0 - smoothstep(0.0, 2.0, distance(vWorldPosP, uSnowClear[ci].xyz));',
+          '    clearW = max(clearW, cw * f);',
+          '  }',
+          '  diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.035, 0.065, 0.11), clamp(clearW, 0.0, 1.0) * snowMask);'
         ].join('\n')
       );
     };
-    mat.customProgramCacheKey = function () { return 'snowLevelV1'; };
+    mat.customProgramCacheKey = function () { return 'branchSpringV1'; };
     return mat;
-  }
-
-  function makeSnowAttr(geo, count) {
-    const arr = new Float32Array(count);
-    arr.fill(1);
-    const attr = new THREE.InstancedBufferAttribute(arr, 1);
-    attr.setUsage(THREE.DynamicDrawUsage);
-    geo.setAttribute('aSnowLevel', attr);
-    return attr;
   }
 
   function instanceTrees(proto, spots, heightBase, tintMul, shadowMul) {
@@ -685,7 +730,7 @@ function init() {
         mat.needsUpdate = true;
       }
       mat = snowLevelMaterial(mat);
-      parts.push({ geo: g, mat: mat, local: o.matrixWorld.clone(), snowAttr: null });
+      parts.push({ geo: g, mat: mat, local: o.matrixWorld.clone() });
     });
     const b = boxOf(proto);
     const s = heightBase / Math.max(0.0001, b.size.y);
@@ -695,7 +740,6 @@ function init() {
     spots.forEach(function (sp) {
       parts.forEach(function (p) {
         if (!p.inst) {
-          p.snowAttr = makeSnowAttr(p.geo, spots.length);
           p.inst = new THREE.InstancedMesh(p.geo, p.mat, spots.length);
           p.inst.frustumCulled = false;
           p.inst.castShadow = true;
@@ -728,9 +772,8 @@ function init() {
         parts: parts.map(function (p) { return { inst: p.inst, local: p.local, base: place.clone() }; }),
         pos: new THREE.Vector3(sp.x, terrainHeight(sp.x, sp.z) - 0.35, sp.z),
         h: treeH, r: Math.max(1.2, treeH * 0.26),
-        snowLevel: 1, snowCool: 0,
-        attrs: parts.map(function (p) { return p.snowAttr; }),
-        idx: i, tx: 0, tz: 0, vx: 0, vz: 0, cool: 0, active: false
+        snowCool: 0,
+        idx: i, cool: 0
       });
       contactShadow(sp.x, sp.z, (shadowMul || 5.4) * sp.s, 0.6, 3.2);
     });
@@ -1063,43 +1106,84 @@ function init() {
     }
   }
 
-  /* ---------------- snow shed + tree springs ---------------- */
+  /* ---------------- комки снега, импульсы веток и зоны очистки ---------------- */
 
   const SHED = 600;
   const shedPos = new Float32Array(SHED * 3);
   const shedVel = new Float32Array(SHED * 3);
   const shedLife = new Float32Array(SHED);
-  const shedAlphaArr = new Float32Array(SHED);
-  const shedSizeArr = new Float32Array(SHED);
   let shedCur = 0, shedAlive = 0;
-  for (let i = 0; i < SHED; i++) { shedPos[i * 3 + 1] = -999; shedSizeArr[i] = 0.18 + Math.random() * 0.16; }
+  for (let i = 0; i < SHED; i++) shedPos[i * 3 + 1] = -999;
 
   const shedGeo = new THREE.BufferGeometry();
   shedGeo.setAttribute('position', new THREE.BufferAttribute(shedPos, 3));
-  /* размер/прозрачность задаются материалом (PointsMaterial 0.13) */
   const shedMat = new THREE.PointsMaterial({
-    size: 0.13,
-    map: radialTex(64, [[0, 'rgba(255,255,255,1)'], [0.5, 'rgba(255,255,255,0.6)'], [1, 'rgba(255,255,255,0)']]),
-    color: 0xdcecff, transparent: true, opacity: 0.85,
+    size: 0.44,
+    map: radialTex(64, [[0, 'rgba(255,255,255,1)'], [0.5, 'rgba(255,255,255,0.65)'], [1, 'rgba(255,255,255,0)']]),
+    color: 0xeaf4ff, transparent: true, opacity: 0.92,
     depthWrite: false, sizeAttenuation: true, alphaTest: 0.02
   });
   const shedPts = new THREE.Points(shedGeo, shedMat);
   shedPts.frustumCulled = false;
   scene.add(shedPts);
 
-  function spawnShed(tree) {
-    const n = 30 + Math.floor(Math.random() * 11);
+  const branchSlots = [];
+  for (let i = 0; i < BRANCH_N; i++) branchSlots.push({ age: 99, strength: 0, x: 0, y: 0, z: 0, dx: 0, dy: 1, dz: 0 });
+  const clearSlots = [];
+  for (let i = 0; i < CLEAR_N; i++) clearSlots.push({ age: 99, x: 0, y: 0, z: 0 });
+  let branchIdx = 0, clearIdx = 0;
+
+  function pushBranch(hit, dir, strength) {
+    const sB = branchSlots[branchIdx]; branchIdx = (branchIdx + 1) % BRANCH_N;
+    sB.age = 0; sB.strength = strength;
+    sB.x = hit.x; sB.y = hit.y; sB.z = hit.z;
+    sB.dx = dir.x; sB.dy = dir.y + 0.35; sB.dz = dir.z;
+    const sC = clearSlots[clearIdx]; clearIdx = (clearIdx + 1) % CLEAR_N;
+    sC.age = 0; sC.x = hit.x; sC.y = hit.y; sC.z = hit.z;
+  }
+
+  function clearAt(x, y, z) {
+    let m = 0;
+    for (let i = 0; i < CLEAR_N; i++) {
+      const c = clearSlots[i];
+      if (c.age > 4.5) continue;
+      const d = Math.hypot(x - c.x, y - c.y, z - c.z);
+      const f = 1 - Math.min(1, d / 2.0);
+      m = Math.max(m, Math.max(0, 1 - c.age / 4.5) * f);
+    }
+    return m;
+  }
+
+  function updateSway(dt) {
+    for (let i = 0; i < BRANCH_N; i++) {
+      const sB = branchSlots[i];
+      if (sB.age > 2.5) { uBranchPosArr[i].w = 0; continue; }
+      sB.age += dt;
+      const amp = sB.strength * Math.exp(-4.5 * sB.age) * Math.cos(14.0 * sB.age);
+      uBranchPosArr[i].set(sB.x, sB.y, sB.z, Math.max(0, amp));
+      uBranchDirArr[i].set(sB.dx, sB.dy, sB.dz, 2.2);
+    }
+    for (let i = 0; i < CLEAR_N; i++) {
+      const c = clearSlots[i];
+      if (c.age > 4.5) { uSnowClearArr[i].w = 0; continue; }
+      c.age += dt;
+      uSnowClearArr[i].set(c.x, c.y, c.z, Math.max(0, 1 - c.age / 4.5));
+    }
+  }
+
+  function spawnShed(hit, dir) {
+    const n = 24 + Math.floor(Math.random() * 9);
     for (let k = 0; k < n; k++) {
       const i = shedCur; shedCur = (shedCur + 1) % SHED;
       const ang = Math.random() * Math.PI * 2;
-      const rr = tree.r * Math.sqrt(Math.random()) * 0.95;
-      shedPos[i * 3] = tree.pos.x + Math.cos(ang) * rr;
-      shedPos[i * 3 + 1] = tree.pos.y + tree.h * (0.25 + Math.random() * 0.7);
-      shedPos[i * 3 + 2] = tree.pos.z + Math.sin(ang) * rr;
-      shedVel[i * 3] = (Math.random() - 0.5) * 0.6;      /* |vx| <= 0.3 */
-      shedVel[i * 3 + 2] = (Math.random() - 0.5) * 0.6;  /* |vz| <= 0.3 */
-      shedVel[i * 3 + 1] = -(1.2 + Math.random() * 1.3); /* vy -1.2..-2.5 */
-      shedLife[i] = 4.0;
+      const rr = Math.sqrt(Math.random()) * 0.9;
+      shedPos[i * 3] = hit.x + Math.cos(ang) * rr;
+      shedPos[i * 3 + 1] = hit.y + (Math.random() - 0.35) * 0.6;
+      shedPos[i * 3 + 2] = hit.z + Math.sin(ang) * rr;
+      shedVel[i * 3] = dir.x * 0.9 + (Math.random() - 0.5) * 0.5;
+      shedVel[i * 3 + 1] = 0.45 - Math.random() * 0.2;
+      shedVel[i * 3 + 2] = dir.z * 0.9 + (Math.random() - 0.5) * 0.5;
+      shedLife[i] = 3.2;
     }
     shedGeo.attributes.position.needsUpdate = true;
   }
@@ -1110,10 +1194,10 @@ function init() {
       if (shedLife[i] <= 0) continue;
       shedLife[i] -= dt;
       const i3 = i * 3;
-      shedVel[i3 + 1] -= 6.5 * dt;                 /* ускорение свободного падения */
-      shedPos[i3] += shedVel[i3] * dt;
+      shedVel[i3 + 1] -= 5.8 * dt;
+      shedPos[i3] += (shedVel[i3] + Math.sin(shedLife[i] * 5.0 + i) * 0.12) * dt;
       shedPos[i3 + 1] += shedVel[i3 + 1] * dt;
-      shedPos[i3 + 2] += shedVel[i3 + 2] * dt;
+      shedPos[i3 + 2] += (shedVel[i3 + 2] + Math.cos(shedLife[i] * 4.0 + i) * 0.12) * dt;
       const ground = terrainHeight(shedPos[i3], shedPos[i3 + 2]) + 0.04;
       if (shedPos[i3 + 1] <= ground || shedLife[i] <= 0) {
         shedPos[i3 + 1] = -999;
@@ -1124,104 +1208,47 @@ function init() {
     shedGeo.attributes.position.needsUpdate = true;
   }
 
-  const swayTrees = [];
-  const _swayDel = new THREE.Matrix4(), _swayTr = new THREE.Matrix4();
-  const _swayRot = new THREE.Matrix4(), _swayInv = new THREE.Matrix4();
-  const _swayEul = new THREE.Euler(), _swayM = new THREE.Matrix4();
-
-  function updateSway(dt) {
-    for (let k = 0; k < swayTrees.length; k++) {
-      const t = swayTrees[k];
-      if (t.cool > 0) t.cool -= dt;
-      if (t.snowCool > 0) t.snowCool -= dt;
-      if (t.snowLevel < 1) {
-        t.snowLevel = Math.min(1, t.snowLevel + 0.24 * dt);
-        for (let j = 0; j < t.attrs.length; j++) {
-          const a = t.attrs[j];
-          if (!a) continue;
-          a.setX(t.idx, t.snowLevel);
-          a.needsUpdate = true;
-        }
-      }
-      if (!t.active) continue;
-      const K = 46, C = 8.0;
-      t.vx += (-K * t.tx - C * t.vx) * dt;
-      t.vz += (-K * t.tz - C * t.vz) * dt;
-      t.tx += t.vx * dt;
-      t.tz += t.vz * dt;
-      if (Math.abs(t.tx) < 0.0008 && Math.abs(t.tz) < 0.0008 && Math.abs(t.vx) < 0.003 && Math.abs(t.vz) < 0.003) {
-        t.tx = t.tz = t.vx = t.vz = 0;
-        t.active = false;
-      }
-      _swayTr.makeTranslation(t.pos.x, t.pos.y, t.pos.z);
-      _swayRot.makeRotationFromEuler(_swayEul.set(t.tx, 0, t.tz));
-      _swayInv.makeTranslation(-t.pos.x, -t.pos.y, -t.pos.z);
-      _swayDel.copy(_swayTr).multiply(_swayRot).multiply(_swayInv);
-      for (let j = 0; j < t.parts.length; j++) {
-        const pt = t.parts[j];
-        _swayM.copy(_swayDel).multiply(pt.base).multiply(pt.local);
-        pt.inst.setMatrixAt(t.idx, _swayM);
-        pt.inst.instanceMatrix.needsUpdate = true;
-      }
-      if (!t.active) {
-        for (let j = 0; j < t.parts.length; j++) {
-          const pt = t.parts[j];
-          _swayM.copy(pt.base).multiply(pt.local);
-          pt.inst.setMatrixAt(t.idx, _swayM);
-          pt.inst.instanceMatrix.needsUpdate = true;
-        }
-      }
-    }
-  }
-
   const _rayO = new THREE.Vector3(), _rayD = new THREE.Vector3(), _rayV = new THREE.Vector3();
+  const _swipe = new THREE.Vector3(), _hitP = new THREE.Vector3();
+  const _camRight = new THREE.Vector3(), _camUp = new THREE.Vector3();
 
   function touchPines(nx, ny, dx, dy, power) {
     if (!swayTrees.length) return 0;
     _rayO.copy(camera.position);
     _rayV.set(nx, ny, 0.5).unproject(camera);
     _rayD.copy(_rayV).sub(_rayO).normalize();
-    const speed = Math.min(4.0, Math.hypot(dx, dy) * 900) * (power || 1);
-    let hit = 0;
+
+    _camRight.setFromMatrixColumn(camera.matrixWorld, 0);
+    _camUp.setFromMatrixColumn(camera.matrixWorld, 1);
+    _swipe.copy(_camRight).multiplyScalar(dx).addScaledVector(_camUp, dy);
+    if (_swipe.lengthSq() < 1e-8) _swipe.set(0, 0.2, 0);
+    _swipe.normalize();
+
+    const strength = Math.min(1.25, Math.max(0.45, Math.hypot(dx, dy) * 120) * (power || 1));
+    let bestT = Infinity, bestTree = null, bestX = 0, bestY = 0, bestZ = 0;
     for (let k = 0; k < swayTrees.length; k++) {
       const t = swayTrees[k];
-      let best = 1e9;
-      for (let j = 0; j <= 4; j++) {
-        const py = t.pos.y + t.h * (j / 4) * 0.95;
-        _rayV.set(t.pos.x, py, t.pos.z).sub(_rayO);
-        const tt = Math.max(0, _rayV.dot(_rayD));
-        const d = Math.hypot(
-          _rayO.x + _rayD.x * tt - t.pos.x,
-          _rayO.y + _rayD.y * tt - py,
-          _rayO.z + _rayD.z * tt - t.pos.z
-        );
-        if (d < best) best = d;
-      }
-      const hitR = t.r + 0.55;
-      if (best > hitR) continue;
-      hit++;
-      const push = speed * (1 - best / hitR);
-      t.vx += dy * push * 3.2;
-      t.vz += -dx * push * 3.2;
-      t.vx = Math.max(-1.0, Math.min(1.0, t.vx));
-      t.vz = Math.max(-1.0, Math.min(1.0, t.vz));
-      t.active = true;
-      t.snowCool -= 0;
-      if (t.snowLevel > 0.35 && t.snowCool <= 0) {
-        t.snowLevel = Math.max(0.15, t.snowLevel - 0.45);
-        t.vx = Math.max(-0.6, Math.min(0.6, t.vx - 0.25));
-        t.vz = Math.max(-0.6, Math.min(0.6, t.vz + 0.25));
-        spawnShed(t);
-        t.snowCool = 0.25;
-        for (let j = 0; j < t.attrs.length; j++) {
-          const a = t.attrs[j];
-          if (!a) continue;
-          a.setX(t.idx, t.snowLevel);
-          a.needsUpdate = true;
-        }
-      }
+      const cy = t.pos.y + t.h * 0.55;
+      _rayV.set(t.pos.x, cy, t.pos.z).sub(_rayO);
+      const tt = Math.max(0, _rayV.dot(_rayD));
+      const px = _rayO.x + _rayD.x * tt;
+      const py = _rayO.y + _rayD.y * tt;
+      const pz = _rayO.z + _rayD.z * tt;
+      const d = Math.hypot(px - t.pos.x, py - cy, pz - t.pos.z);
+      const hitR = t.r * 0.95 + 0.4;
+      if (d > hitR) continue;
+      if (tt < bestT) { bestT = tt; bestTree = t; bestX = px; bestY = py; bestZ = pz; }
     }
-    return hit;
+    if (!bestTree) return 0;
+    _hitP.set(bestX, bestY, bestZ);
+    if (clearAt(bestX, bestY, bestZ) < 0.35 && bestTree.snowCool <= 0) {
+      spawnShed(_hitP, _swipe);
+      pushBranch(_hitP, _swipe, strength);
+      bestTree.snowCool = 0.25;
+    } else {
+      pushBranch(_hitP, _swipe, strength * 0.45);
+    }
+    return 1;
   }
 
   /* ---------------- снегопад: три слоя точек ---------------- */
@@ -1569,31 +1596,34 @@ function init() {
           left -= step;
         }
         renderOnce();
-        return { shed: shedAlive, sway: swayTrees.filter(function (t) { return t.active; }).length };
+        return { shed: shedAlive, branches: branchSlots.filter(function (b) { return b.age <= 2.5; }).length };
       },
       shedCount: function () { return shedAlive; },
-      shaderInfo: function () {
-        return snowMats.slice(0, 3).map(function (m) {
-          const sh = m.userData.shader;
-          return sh ? {
-            vtxA: sh.vertexShader.indexOf('aSnowLevel'),
-            vtxNy: sh.vertexShader.indexOf('vNrmY'),
-            frgMask: sh.fragmentShader.indexOf('snowMask')
-          } : null;
+      branchInfo: function () {
+        return {
+          active: branchSlots.filter(function (b) { return b.age <= 2.5; }).length,
+          clear: clearSlots.filter(function (c) { return c.age <= 4.5; }).length,
+          amp: uBranchPosArr.map(function (v) { return Math.round(v.w * 1000) / 1000; })
+        };
+      },
+      treeInfo: function () {
+        return swayTrees.filter(function (t) { return t.pos.x > 8; }).slice(0, 4).map(function (t) {
+          return { x: Math.round(t.pos.x * 10) / 10, y: Math.round(t.pos.y * 10) / 10, z: Math.round(t.pos.z * 10) / 10, h: Math.round(t.h * 10) / 10, r: Math.round(t.r * 10) / 10 };
         });
       },
-      snowInfo: function () {
-        return swayTrees.slice(0, 6).map(function (t) {
-          return { lvl: Math.round(t.snowLevel * 100) / 100, a: t.attrs[0] ? Math.round(t.attrs[0].getX(t.idx) * 100) / 100 : null };
-        });
+      uProbe: function () {
+        const sh = snowMats[0] && snowMats[0].userData.shader;
+        return {
+          hasShader: !!sh,
+          hasU: sh ? !!sh.uniforms.uBranchPos : false,
+          hasInject: sh ? sh.vertexShader.indexOf('uBranchPos') : -1,
+          frg: sh ? sh.fragmentShader.indexOf('uSnowClear') : -1,
+          val: sh && sh.uniforms.uBranchPos ? sh.uniforms.uBranchPos.value[0].toArray() : null
+        };
       },
-      dress: function (level) {
-        swayTrees.forEach(function (t) {
-          t.snowLevel = level;
-          t.attrs.forEach(function (a) { if (a) { a.setX(t.idx, level); a.needsUpdate = true; } });
-        });
-        renderOnce();
-        return swayTrees.length;
+      pulse: function (x, y, z, sx, sy, sz) {
+        pushBranch(new THREE.Vector3(x, y, z), new THREE.Vector3(sx || 0, sy || 0.4, sz || 0).normalize(), 1.0);
+        return 'ok';
       },
       /* экранная проекция мировой точки — для проверки кадрирования (debug) */
       project: function (x, y, z) {
