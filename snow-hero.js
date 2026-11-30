@@ -554,13 +554,19 @@ function init() {
   }
 
   /* ели: все меши прототипа → InstancedMesh по варианту */
-  function instanceTrees(proto, spots, heightBase) {
+  function instanceTrees(proto, spots, heightBase, tintMul, shadowMul) {
     proto.updateWorldMatrix(true, true);
     const parts = [];
     proto.traverse(function (o) {
       if (!o.isMesh || !o.geometry) return;
       const g = o.geometry.clone();
-      parts.push({ geo: g, mat: o.material, local: o.matrixWorld.clone() });
+      let mat = o.material;
+      if (tintMul && tintMul !== 1) {
+        mat = o.material.clone();
+        if (mat.color) mat.color.multiplyScalar(tintMul);
+        mat.needsUpdate = true;
+      }
+      parts.push({ geo: g, mat: mat, local: o.matrixWorld.clone() });
     });
     const b = boxOf(proto);
     const s = heightBase / Math.max(0.0001, b.size.y);
@@ -595,121 +601,152 @@ function init() {
         mtx.multiplyMatrices(place, p.local);
         p.inst.setMatrixAt(i, mtx);
       });
-      contactShadow(sp.x, sp.z, 5.4 * sp.s, 0.6, 3.2);
+      contactShadow(sp.x, sp.z, (shadowMul || 5.4) * sp.s, 0.6, 3.2);
     });
     parts.forEach(function (p) { p.inst.instanceMatrix.needsUpdate = true; });
     scene.add(root);
     models.trees += spots.length;
   }
 
-  function treeSpots(seed, count, minR) {
+  /* ---------- точки для леса, скал и гор ---------- */
+
+  const CLIFF_X = -20, CLIFF_Z = -58;
+  const CLIFF_TOP_Y = terrainHeight(CLIFF_X, CLIFF_Z) + 8.0;
+  const CATH_H = 14.0;
+
+  function farRow(seed, count) {
     const rnd = rand(seed);
     const out = [];
-    /* ели обрамляют кадр: правый борт 19–32°, левый 26–33° (силуэт собора 10–23°),
-       глубина 22–52 — ближние крупные, дальние растворяются в дымке */
-    let guard = 0;
-    while (out.length < count && guard++ < 400) {
-      const side = rnd() < 0.5 ? -1 : 1;
-      const z = -22 - rnd() * 30;
-      const aDeg = side < 0 ? (26 + rnd() * 6.5) : (19 + rnd() * 13);
-      const x = side * Math.tan(aDeg * Math.PI / 180) * (9 - z);
-      if (Math.hypot(x + 19, z + 56) < minR) continue;
-      let clash = false;
-      for (let i = 0; i < out.length; i++) {
-        if (Math.abs(Math.atan2(x, 9 - z) - Math.atan2(out[i].x, 9 - out[i].z)) < 0.02 &&
-            Math.abs(z - out[i].z) < 6) { clash = true; break; }
-      }
-      if (clash) continue;
-      out.push({ x: x, z: z, s: 0.85 + rnd() * 0.3, r: rnd() * Math.PI * 2 });
+    for (let i = 0; i < count; i++) {
+      const x = -44 + 88 * (i + 0.5) / count + (rnd() - 0.5) * 6;
+      const z = -46 - rnd() * 9;
+      out.push({ x: x, z: z, s: 0.7 + rnd() * 0.3, r: rnd() * Math.PI * 2 });
     }
     return out;
   }
 
-  loader.load('assets/models/snow-pine-a.glb?v=2', function (gltf) {
+  function midGroup(seed, count, side, zNear, zFar) {
+    const rnd = rand(seed);
+    const out = [];
+    let guard = 0;
+    while (out.length < count && guard++ < 300) {
+      const z = zNear - rnd() * (zNear - zFar);
+      const aDeg = side < 0 ? (24 + rnd() * 9) : (17 + rnd() * 15);
+      const x = side * Math.tan(aDeg * Math.PI / 180) * (9 - z);
+      if (Math.hypot(x - CLIFF_X, z - CLIFF_Z) < 16) continue;
+      out.push({ x: x, z: z, s: 0.9 + rnd() * 0.35, r: rnd() * Math.PI * 2 });
+    }
+    return out;
+  }
+
+  function rockSpots(seed, count) {
+    const rnd = rand(seed);
+    const out = [];
+    for (let i = 0; i < count; i++) {
+      const left = i % 2 === 0;
+      const z = left ? (-26 - rnd() * 16) : (-24 - rnd() * 18);
+      const aDeg = left ? (17 + rnd() * 13) : (16 + rnd() * 14);
+      const x = (left ? -1 : 1) * Math.tan(aDeg * Math.PI / 180) * (9 - z);
+      out.push({ x: x, z: z, s: 0.7 + rnd() * 0.8, r: rnd() * Math.PI * 2 });
+    }
+    /* два крупных валуна в открытом снегу перед скалой */
+    out.push({ x: CLIFF_X + 9, z: CLIFF_Z + 20, s: 1.6, r: 1.1 });
+    out.push({ x: CLIFF_X + 14, z: CLIFF_Z + 16, s: 1.25, r: 2.3 });
+    return out;
+  }
+
+  /* ---------- лес: 34 ели в трёх слоях ---------- */
+
+  loader.load('assets/models/snow-pine-a.glb?v=3', function (gltf) {
     models.loaded++;
     dimMaterials(gltf.scene, 0x8797ab);
-    instanceTrees(gltf.scene, treeSpots(11, 7, 12), 12.0);
+    instanceTrees(gltf.scene, farRow(101, 9), 11.5, 0.5);            /* дальний силуэтный ряд */
+    instanceTrees(gltf.scene, midGroup(102, 3, -1, -38, -54), 12.0); /* у подножия горы */
+    instanceTrees(gltf.scene, midGroup(103, 5, 1, -28, -52), 11.0);  /* правый средний план */
     renderer.shadowMap.needsUpdate = true;
     if (STILL) renderOnce();
   }, undefined, function () { models.failed.push('snow-pine-a'); });
 
-  loader.load('assets/models/snow-pine-b.glb?v=2', function (gltf) {
+  loader.load('assets/models/snow-pine-b.glb?v=3', function (gltf) {
     models.loaded++;
     dimMaterials(gltf.scene, 0x7f8fa4);
-    instanceTrees(gltf.scene, treeSpots(29, 7, 12), 10.5);
+    instanceTrees(gltf.scene, farRow(201, 9), 10.5, 0.45);
+    instanceTrees(gltf.scene, midGroup(202, 3, -1, -36, -52), 10.5);
+    instanceTrees(gltf.scene, midGroup(203, 5, 1, -26, -50), 9.5);
     renderer.shadowMap.needsUpdate = true;
     if (STILL) renderOnce();
   }, undefined, function () { models.failed.push('snow-pine-b'); });
 
-  loader.load('assets/models/gothic-cathedral.glb?v=2', function (gltf) {
-    models.loaded++;
-    dimMaterials(gltf.scene, 0x93a6bc);
+  /* ---------- заснеженная скала под собором ---------- */
 
+  loader.load('assets/models/cathedral-cliff.glb?v=3', function (gltf) {
+    models.loaded++;
+    dimMaterials(gltf.scene, 0xffffff);
     const root = gltf.scene;
     const b = boxOf(root);
-    const CATH_H = 23;
+    const CLIFF_H = 16;
+    const sc = CLIFF_H / Math.max(0.0001, b.size.y);
+    root.scale.setScalar(sc);
+    root.scale.x *= 1.35; root.scale.z *= 1.35;   /* широкая скальная полка */
+    const b2 = boxOf(root);
+    root.position.y = CLIFF_TOP_Y - b2.box.max.y;   /* вершина ровно под фундамент */
+    const holder = new THREE.Group();
+    holder.add(root);
+    holder.position.set(CLIFF_X, 0, CLIFF_Z);
+    holder.rotation.y = 0.22;
+    root.traverse(function (o) {
+      if (!o.isMesh) return;
+      const mm = Array.isArray(o.material) ? o.material : [o.material];
+      mm.forEach(function (m) { if (m && m.color) m.color.multiplyScalar(1.7); });
+    });
+    scene.add(holder);
+    models.cliffTop = Math.round(CLIFF_TOP_Y * 100) / 100;
+    contactShadow(CLIFF_X, CLIFF_Z, 26, 0.55, 2.4);
+    renderer.shadowMap.needsUpdate = true;
+    if (STILL) renderOnce();
+  }, undefined, function () { models.failed.push('cathedral-cliff'); });
+
+  /* ---------- собор на вершине скалы ---------- */
+
+  loader.load('assets/models/gothic-cathedral.glb?v=3', function (gltf) {
+    models.loaded++;
+    dimMaterials(gltf.scene, 0x93a6bc);
+    const root = gltf.scene;
+    const b = boxOf(root);
     const sc = CATH_H / Math.max(0.0001, b.size.y);
     root.scale.setScalar(sc);
     const b2 = boxOf(root);
-    root.position.y -= b2.box.min.y + 2.2;   /* основание утоплено в снег */
+    root.position.y -= b2.box.min.y + 0.8;   /* фундамент слегка утоплен в скалу */
 
     const holder = new THREE.Group();
     holder.add(root);
-    holder.position.set(-19, terrainHeight(-19, -56), -56);
+    holder.position.set(CLIFF_X, CLIFF_TOP_Y, CLIFF_Z);
     holder.rotation.y = 0.30;
 
-    /* витраж и окна: тёплый янтарный свет */
-    /* собор чуть светлее общего приглушения, чтобы силуэт отделялся от неба */
+    /* собор светлее общего приглушения: детали фасада должны читаться в дымке */
     root.traverse(function (o) {
       if (!o.isMesh) return;
       const mm = Array.isArray(o.material) ? o.material : [o.material];
       mm.forEach(function (m) { if (m && m.color) m.color.multiplyScalar(2.9); });
     });
 
-    const warm = new THREE.Color(0xff9d3b);
-    let litParts = 0;
-    root.traverse(function (o) {
-      if (!o.isMesh) return;
-      const mats = Array.isArray(o.material) ? o.material : [o.material];
-      mats.forEach(function (m) {
-        if (!m) return;
-        if (/window|glass|rose|light|glow|vitr/i.test(m.name || '')) {
-          m.emissive = warm.clone();
-          m.emissiveIntensity = 1.6;
-          m.emissiveMap = m.map || null;
-          m.needsUpdate = true;
-          litParts++;
-        }
-      });
-    });
-    /* если материалы не названы — подсвечиваем верхнюю треть силуэта мягким свечением */
-    const windows = new THREE.Sprite(new THREE.SpriteMaterial({
-      map: radialTex(128, [[0, 'rgba(255, 178, 96, 1)'], [0.42, 'rgba(255, 146, 52, 0.42)'], [1, 'rgba(255, 120, 30, 0)']]),
-      transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, opacity: 0.95, fog: false
-    }));
-    windows.scale.set(6.2, 8.6, 1);
-    windows.position.set(0, CATH_H * 0.38, 4.2);
-    holder.add(windows);
-    models.windowMats = litParts;
-
-    /* тёплый локальный свет у фасада */
-    const warmLight = new THREE.PointLight(0xff8c2a, 64, 46, 2);
-    warmLight.position.set(0, CATH_H * 0.34, 6.0);
+    /* тёплый свет только в окнах: мягкая подсветка фасада, без шара над крышей */
+    const warmLight = new THREE.PointLight(0xff9d3b, 30, 20, 2);
+    warmLight.position.set(0, CATH_H * 0.30, 3.4);
     holder.add(warmLight);
 
     scene.add(holder);
     const cb = new THREE.Box3().setFromObject(holder);
     models.cathTopY = Math.round(cb.max.y * 100) / 100;
     models.cathMinY = Math.round(cb.min.y * 100) / 100;
-    contactShadow(-19, -56, 30, 0.62, 4.0);
 
-    /* тёплый отсвет витража на снегу перед фасадом */
-    const spillPos = new THREE.Vector3(-19, 0, -56).add(
+    /* мягкий отсвет окон на снегу перед фасадом */
+    const spillPos = new THREE.Vector3(CLIFF_X, 0, CLIFF_Z).add(
       new THREE.Vector3(0, 0, 6.5).applyAxisAngle(new THREE.Vector3(0, 1, 0), 0.30)
     );
-    const spill = new THREE.Mesh(new THREE.PlaneGeometry(26, 18), new THREE.MeshBasicMaterial({
-      map: radialTex(128, [[0, 'rgba(255, 160, 70, 0.62)'], [0.45, 'rgba(255, 130, 40, 0.2)'], [1, 'rgba(255, 120, 30, 0)']]),
-      transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, opacity: 0.85, fog: false
+    const spill = new THREE.Mesh(new THREE.PlaneGeometry(18, 12), new THREE.MeshBasicMaterial({
+      map: radialTex(128, [[0, 'rgba(255, 160, 70, 0.5)'], [0.45, 'rgba(255, 130, 40, 0.16)'], [1, 'rgba(255, 120, 30, 0)']]),
+      transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, opacity: 0.55, fog: false
     }));
     spill.rotation.x = -Math.PI / 2;
     spill.position.set(spillPos.x, terrainHeight(spillPos.x, spillPos.z) + 0.09, spillPos.z);
@@ -718,8 +755,53 @@ function init() {
     if (STILL) renderOnce();
   }, undefined, function () { models.failed.push('gothic-cathedral'); });
 
-  /* хребет ridge.glb из сцены убран: угловатые скалы читались как низкополигональные
-     пирамиды на среднем плане; дальний план закрывают ели и дымка (DESIGN, stage 6) */
+  /* ---------- горный хребет на горизонте ---------- */
+
+  loader.load('assets/models/mountain-range.glb?v=3', function (gltf) {
+    models.loaded++;
+    dimMaterials(gltf.scene, 0xffffff);
+    const proto = gltf.scene;
+    /* один раз осветляем общий материал: клоны делят его на всех */
+    proto.traverse(function (o) {
+      if (!o.isMesh) return;
+      const mats = Array.isArray(o.material) ? o.material : [o.material];
+      mats.forEach(function (m) { if (m && m.color) m.color.multiplyScalar(3.2); });
+    });
+    const b = boxOf(proto);
+    const s = 22 / Math.max(0.0001, b.size.y);
+    const spots = [
+      { x: -64, z: -86, mul: 1.15, r: 0.18 },
+      { x: -21, z: -93, mul: 1.3, r: -0.1 },
+      { x: 21, z: -89, mul: 1.25, r: 0.22 },
+      { x: 64, z: -84, mul: 1.1, r: 0.4 }
+    ];
+    spots.forEach(function (sp) {
+      const inst = proto.clone(true);
+      inst.scale.setScalar(s * sp.mul);
+      inst.scale.x *= 1.8;                     /* широкий хребет во всю ширину */
+      inst.rotation.y = sp.r;
+      inst.position.set(sp.x, 0, sp.z);
+      const bb = new THREE.Box3().setFromObject(inst);
+      inst.position.y = -3 - bb.min.y;         /* основание под снегом */
+      scene.add(inst);
+    });
+    models.mountains = spots.length;
+    renderer.shadowMap.needsUpdate = true;
+    if (STILL) renderOnce();
+  }, undefined, function () { models.failed.push('mountain-range'); });
+
+  /* ---------- заснеженные валуны ---------- */
+
+  loader.load('assets/models/snow-rocks.glb?v=3', function (gltf) {
+    models.loaded++;
+    dimMaterials(gltf.scene, 0xffffff);
+    instanceTrees(gltf.scene, rockSpots(301, 10), 3.4, 1, 3.6);
+    renderer.shadowMap.needsUpdate = true;
+    if (STILL) renderOnce();
+  }, undefined, function () { models.failed.push('snow-rocks'); });
+
+  /* ridge.glb в сцене не используется: угловатые скалы заменены горным хребтом,
+     скалой под собором и валунами (stage 7) */
 
   /* ---------------- снежная пыль из-под курсора ---------------- */
 
@@ -977,6 +1059,8 @@ function init() {
           triangles: renderer.info.render.triangles,
           cathTop: models.cathTopY || null,
           cathMin: models.cathMinY || null,
+          cliffTop: models.cliffTop || null,
+          mountains: models.mountains || 0,
           trees: models.trees,
           treeInst: models.instances,
           models: models.loaded,
