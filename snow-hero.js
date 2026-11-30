@@ -91,14 +91,15 @@ function init() {
   moonLight.position.copy(MOON_DIR).multiplyScalar(70);
   moonLight.castShadow = true;
   moonLight.shadow.mapSize.set(2048, 2048);
-  moonLight.shadow.camera.near = 20;
+  moonLight.shadow.camera.near = 1;
   moonLight.shadow.camera.far = 140;
-  moonLight.shadow.camera.left = -52;
-  moonLight.shadow.camera.right = 52;
-  moonLight.shadow.camera.top = 40;
-  moonLight.shadow.camera.bottom = -24;
-  moonLight.shadow.bias = -0.0012;
-  moonLight.shadow.normalBias = 0.05;
+  moonLight.shadow.camera.left = -42;
+  moonLight.shadow.camera.right = 42;
+  moonLight.shadow.camera.top = 34;
+  moonLight.shadow.camera.bottom = -30;
+  moonLight.shadow.camera.updateProjectionMatrix();
+  moonLight.shadow.bias = -0.0005;
+  moonLight.shadow.normalBias = 0.035;
   scene.add(moonLight);
   /* небесная подсветка убрана до минимума: тени должны быть глубокими */
   const hemi = new THREE.HemisphereLight(0x264673, 0x040811, 0.15);
@@ -281,10 +282,11 @@ function init() {
       '    vec2 a = vec2(uSegA.x * uAspect, uSegA.y);',
       '    vec2 b = vec2(uSegB.x * uAspect, uSegB.y);',
       '    float d = segDist(p, a, b) / uRadius;',
-      '    float dent = -uDepth * exp(-d * d * 1.5);',
+      '    float bmask = step(0.0039, vUv.x) * step(0.0039, vUv.y) * step(vUv.x, 0.9961) * step(vUv.y, 0.9961);',
+      '    float dent = -uDepth * exp(-d * d * 1.5) * bmask;',
       '    h = min(h, dent);',
       /* валик только на нетронутом снегу и только снаружи вмятины */
-      '    float rim = uRim * exp(-pow((d - 1.7) * 1.5, 2.0)) * smoothstep(1.0, 1.7, d);',
+      '    float rim = uRim * exp(-pow((d - 1.7) * 1.5, 2.0)) * smoothstep(1.0, 1.7, d) * bmask;',
       '    if (h >= 0.0) h = max(h, rim);',
       '  }',
       '  gl_FragColor = vec4(h, 0.0, 0.0, 1.0);',
@@ -357,7 +359,8 @@ function init() {
         'vHmUv = uv;',
         'float hDef = texture2D( uHm, uv ).r;',
         'vDef = hDef;',
-        'transformed.y += hDef * uAmp;',
+        'float edgeMask = smoothstep(0.0, 0.06, uv.x) * (1.0 - smoothstep(0.94, 1.0, uv.x)) * smoothstep(0.0, 0.06, uv.y) * (1.0 - smoothstep(0.94, 1.0, uv.y));',
+        'transformed.y += hDef * uAmp * edgeMask;',
         'vWPos = ( modelMatrix * vec4( transformed, 1.0 ) ).xyz;'
       ].join('\n')
     );
@@ -380,7 +383,8 @@ function init() {
         '  float dZ = texture2D(uHm, vHmUv + vec2(0.0, texel.y)).r - texture2D(uHm, vHmUv - vec2(0.0, texel.y)).r;',
         '  float wx = (uFieldW / 512.0) * 2.0;',
         '  float wz = ((uNear - uFar) / 512.0) * 2.0;',
-        '  vec3 nW = normalize(vWNrm + vec3(-dX / wx * 1.5, 0.0, dZ / wz * 1.5));',
+        '  float edgeMask = smoothstep(0.0, 0.06, vHmUv.x) * (1.0 - smoothstep(0.94, 1.0, vHmUv.x)) * smoothstep(0.0, 0.06, vHmUv.y) * (1.0 - smoothstep(0.94, 1.0, vHmUv.y));',
+        '  vec3 nW = normalize(vWNrm + vec3(-dX / wx * 1.5, 0.0, dZ / wz * 1.5) * edgeMask);',
         '  vec2 mp = vWPos.xz * 26.0;',
         '  float fw = max(fwidth(mp.x), fwidth(mp.y));',
         '  float mFade = 1.0 - smoothstep(0.16, 0.62, fw);',
@@ -652,7 +656,7 @@ function init() {
           p.inst = new THREE.InstancedMesh(p.geo, p.mat, spots.length);
           p.inst.frustumCulled = false;
           p.inst.castShadow = true;
-          p.inst.receiveShadow = true;
+          p.inst.receiveShadow = false;   /* убирает чёрные трещины самозатенения на лапах */
           root.add(p.inst);
           models.instances++;
         }
@@ -950,6 +954,12 @@ function init() {
     if (STILL) renderOnce();
   }, undefined, function () { models.failed.push('ridge'); });
 
+  /* тени пересобираются один раз после полной загрузки всех GLB и матриц инстансов */
+  setTimeout(function () {
+    renderer.shadowMap.needsUpdate = true;
+    if (STILL) renderOnce();
+  }, 1500);
+
   /* ---------------- снежная пыль из-под курсора ---------------- */
 
   const DUST = softGL ? 90 : 220;
@@ -1053,6 +1063,10 @@ function init() {
   const rayDir = new THREE.Vector3();
   const rayTmp = new THREE.Vector3();
 
+  function clampHm(u, v) {
+    return [Math.min(0.98, Math.max(0.02, u)), Math.min(0.98, Math.max(0.02, v))];
+  }
+
   function projectToSnow(ndcX, ndcY) {
     rayTmp.set(ndcX, ndcY, 0.5).unproject(camera);
     rayDir.copy(rayTmp).sub(camera.position).normalize();
@@ -1063,6 +1077,8 @@ function init() {
       x = camera.position.x + rayDir.x * t;
       z = camera.position.z + rayDir.z * t;
       if (z > NEAR_Z || z < FAR_Z || Math.abs(x) > FIELD_W * 0.5) return null;
+      /* рисуем только в центральной долине: боковые склоны и дальний вал не интерактивны */
+      if (Math.abs(x) > 38 || z < -52) return null;
       h = terrainHeight(x, z);
       t = (h - camera.position.y) / rayDir.y;
     }
@@ -1089,8 +1105,10 @@ function init() {
     if (!uv) { prevUv = null; return; }
 
     if (prevUv && simOK) {
-      segA.set(prevUv.u, prevUv.v);
-      segB.set(uv.u, uv.v);
+      const a = clampHm(prevUv.u, prevUv.v);
+      const b = clampHm(uv.u, uv.v);
+      segA.set(a[0], a[1]);
+      segB.set(b[0], b[1]);
       hasSegment = true;
       spawnDust(cursorPt.x, cursorPt.y, cursorPt.z, 2);
     }
@@ -1258,14 +1276,16 @@ function init() {
         const n = steps || 10;
         for (let i = 0; i < n; i++) {
           const tA2 = i / n, tB2 = (i + 1) / n;
-          segA.set(
+          const pa = clampHm(
             (x0 + (x1 - x0) * tA2) / FIELD_W + 0.5,
             (z0 + (z1 - z0) * tA2 - NEAR_Z) / (FAR_Z - NEAR_Z)
           );
-          segB.set(
+          const pb = clampHm(
             (x0 + (x1 - x0) * tB2) / FIELD_W + 0.5,
             (z0 + (z1 - z0) * tB2 - NEAR_Z) / (FAR_Z - NEAR_Z)
           );
+          segA.set(pa[0], pa[1]);
+          segB.set(pb[0], pb[1]);
           hasSegment = true;
           stepSim(0.016);
         }
@@ -1279,8 +1299,10 @@ function init() {
         const ny = -((py - rect.top) / rect.height) * 2 + 1;
         const uv = projectToSnow(nx, ny);
         if (!uv) return 'miss';
-        segA.set(uv.u - 0.004, uv.v);
-        segB.set(uv.u + 0.004, uv.v);
+        const ca = clampHm(uv.u - 0.004, uv.v);
+        const cb = clampHm(uv.u + 0.004, uv.v);
+        segA.set(ca[0], ca[1]);
+        segB.set(cb[0], cb[1]);
         hasSegment = true;
         stepSim(0.016);
         renderOnce();
