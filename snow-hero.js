@@ -86,11 +86,11 @@ function init() {
   })();
 
   /* низкий скользящий лунный свет: жёсткий контровой ключ сбоку-сзади */
-  const MOON_DIR = new THREE.Vector3(32, 16, -22).normalize();
-  const moonLight = new THREE.DirectionalLight(0xdceeff, 3.2);
+  const MOON_DIR = new THREE.Vector3(-34, 15, -18).normalize();
+  const moonLight = new THREE.DirectionalLight(0xd8ebff, 2.8);
   moonLight.position.copy(MOON_DIR).multiplyScalar(70);
   moonLight.castShadow = true;
-  moonLight.shadow.mapSize.set(1024, 1024);
+  moonLight.shadow.mapSize.set(2048, 2048);
   moonLight.shadow.camera.near = 20;
   moonLight.shadow.camera.far = 140;
   moonLight.shadow.camera.left = -52;
@@ -101,7 +101,7 @@ function init() {
   moonLight.shadow.normalBias = 0.05;
   scene.add(moonLight);
   /* небесная подсветка убрана до минимума: тени должны быть глубокими */
-  const hemi = new THREE.HemisphereLight(0x264673, 0x040811, 0.16);
+  const hemi = new THREE.HemisphereLight(0x264673, 0x040811, 0.15);
   scene.add(hemi);
   /* слабый заполняющий: только чтобы теневые стороны не были абсолютно чёрными */
   const fill = new THREE.DirectionalLight(0x9cc0e4, 0.5);
@@ -300,107 +300,121 @@ function init() {
 
   /* ---------------- снег ---------------- */
 
-  const snowMat = new THREE.ShaderMaterial({
-    transparent: false,
-    uniforms: {
-      uHm: { value: null },
-      uLit: { value: new THREE.Color(0xdcebfb) },
-      uMid: { value: new THREE.Color(0x4e739f) },
-      uShadow: { value: new THREE.Color(0x112440) },
-      uRimCol: { value: new THREE.Color(0xb9d5f0) },
-      uSkyRef: { value: new THREE.Color(0x35618f) },
-      uFogColor: { value: FOG },
-      uFogDensity: { value: FOG_DENSITY },
-      uLightDir: { value: MOON_DIR },
-      uAmp: { value: 1.0 },
-      uNear: { value: NEAR_Z },
-      uFar: { value: FAR_Z },
-      uFieldW: { value: FIELD_W }
-    },
-    vertexShader: [
+  /* снег: MeshStandardMaterial + собственные инъекции (рельеф, нормали следа,
+     микрорельеф кристаллов, искры) — так работают реальные тени и PBR */
+  const snowUniforms = {
+    uHm: { value: null },
+    uAmp: { value: 1.0 },
+    uNear: { value: NEAR_Z },
+    uFar: { value: FAR_Z },
+    uFieldW: { value: FIELD_W },
+    uLightDir: { value: MOON_DIR },
+    uGlint: { value: new THREE.Color(0xdfeeff) }
+  };
+
+  const snowMat = new THREE.MeshStandardMaterial({
+    color: new THREE.Color(0xa8bdd4),
+    roughness: 0.78,
+    metalness: 0.02,
+    envMapIntensity: 0.8,
+    dithering: true
+  });
+
+  const SNOW_NOISE = [
+    'float h21(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }',
+    'float vn(vec2 p){',
+    '  vec2 i = floor(p); vec2 f = fract(p); vec2 u = f * f * (3.0 - 2.0 * f);',
+    '  float a = h21(i), b = h21(i + vec2(1.0, 0.0));',
+    '  float c = h21(i + vec2(0.0, 1.0)), d = h21(i + vec2(1.0, 1.0));',
+    '  return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);',
+    '}'
+  ].join('\n');
+
+  snowMat.onBeforeCompile = function (shader) {
+    Object.assign(shader.uniforms, snowUniforms);
+
+    shader.vertexShader = [
       'uniform sampler2D uHm;',
       'uniform float uAmp;',
-      'varying vec2 vUv;',
-      'varying vec3 vWorld;',
-      'varying vec3 vNrm;',
+      'varying vec2 vHmUv;',
       'varying float vDef;',
-      'void main(){',
-      '  vUv = uv;',
-      '  vec4 wp = modelMatrix * vec4(position, 1.0);',
-      '  float def = texture2D(uHm, uv).r;',
-      '  vDef = def;',
-      '  wp.y += def * uAmp;',
-      '  vWorld = wp.xyz;',
-      '  vNrm = normalize(mat3(modelMatrix) * normal);',
-      '  gl_Position = projectionMatrix * viewMatrix * wp;',
-      '}'
-    ].join('\n'),
-    fragmentShader: [
+      'varying vec3 vWPos;',
+      'varying vec3 vWNrm;'
+    ].join('\n') + '\n' + shader.vertexShader;
+
+    shader.vertexShader = shader.vertexShader.replace(
+      '#include <beginnormal_vertex>',
+      [
+        'vec3 objectNormal = vec3( normal );',
+        'vWNrm = normalize( mat3( modelMatrix ) * objectNormal );'
+      ].join('\n')
+    );
+
+    shader.vertexShader = shader.vertexShader.replace(
+      '#include <begin_vertex>',
+      [
+        'vec3 transformed = vec3( position );',
+        'vHmUv = uv;',
+        'float hDef = texture2D( uHm, uv ).r;',
+        'vDef = hDef;',
+        'transformed.y += hDef * uAmp;',
+        'vWPos = ( modelMatrix * vec4( transformed, 1.0 ) ).xyz;'
+      ].join('\n')
+    );
+
+    shader.fragmentShader = [
       'uniform sampler2D uHm;',
-      'uniform vec3 uLit; uniform vec3 uMid; uniform vec3 uShadow; uniform vec3 uRimCol;',
-      'uniform vec3 uSkyRef;',
-      'uniform vec3 uFogColor; uniform float uFogDensity;',
-      'uniform vec3 uLightDir;',
       'uniform float uNear; uniform float uFar; uniform float uFieldW;',
-      'varying vec2 vUv; varying vec3 vWorld; varying vec3 vNrm; varying float vDef;',
-      'vec3 aces(vec3 x){ x *= 0.6; return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0); }',
-      'float h21(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }',
-      'float vn(vec2 p){',
-      '  vec2 i = floor(p); vec2 f = fract(p); vec2 u = f * f * (3.0 - 2.0 * f);',
-      '  float a = h21(i), b = h21(i + vec2(1.0, 0.0));',
-      '  float c = h21(i + vec2(0.0, 1.0)), d = h21(i + vec2(1.0, 1.0));',
-      '  return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);',
-      '}',
-      'void main(){',
-      '  vec2 texel = vec2(1.0 / 512.0, 1.0 / 512.0);',
-      '  float dX = (texture2D(uHm, vUv + vec2(texel.x, 0.0)).r - texture2D(uHm, vUv - vec2(texel.x, 0.0)).r);',
-      '  float dZ = (texture2D(uHm, vUv + vec2(0.0, texel.y)).r - texture2D(uHm, vUv - vec2(0.0, texel.y)).r);',
-      '  float wx = (uFieldW / 512.0) * 2.0;',
-      '  float wz = ((uNear - uFar) / 512.0) * 2.0;',
-      '  vec3 N = normalize(vNrm + vec3(-dX / wx * 1.5, 0.0, dZ / wz * 1.5));',
-      /* микронрельеф: нормаль-карта, затухает на дистанции (без алиасинга) */
-      '  float dcam = length(cameraPosition - vWorld);',
-      /* изотропный микро-шум кристаллов: слабый, без полос, гаснет при алиасинге */
-      '  vec2 mp = vWorld.xz * 4.0;',
-      '  float fw = max(fwidth(mp.x), fwidth(mp.y));',
-      '  float mFade = 1.0 - smoothstep(0.10, 0.45, fw);',
-      '  vec2 gq = vec2(vn(mp) - 0.5, vn(mp + 19.7) - 0.5);',
-      '  N = normalize(N + vec3(gq.x, 0.0, gq.y) * 0.03 * mFade);',
-      '  vec3 V = normalize(cameraPosition - vWorld);',
-      '  vec3 L = normalize(uLightDir);',
-      /* бархатистый обёрнутый диффуз: индиго → серебристо-голубой */
-      '  float ndl = dot(N, L);',
-      '  float wrap = clamp((ndl + 0.50) / 1.50, 0.0, 1.0);',
-      '  vec3 col = mix(uShadow, uMid, smoothstep(0.28, 0.76, wrap));',
-      '  col = mix(col, uLit, smoothstep(0.80, 1.0, wrap));',
-      /* fresnel / grazing scatter — свежий порошковый снег */
-      /* френелевский отблеск ночного неба по скользящим углам: ледяной наст */
-      '  float fres = pow(1.0 - clamp(dot(N, V), 0.0, 1.0), 4.0);',
-      '  col += uSkyRef * fres * 1.15;',
-      '  col += uRimCol * fres * 0.12;',
-      /* редкие острые микроискры только вблизи и на освещённых склонах */
-      '  float hs = fract(sin(dot(floor(vWorld.xz * 105.0), vec2(12.9898, 78.233))) * 43758.5453);',
-      '  float glintMask = step(0.991, hs) * (1.0 - smoothstep(6.0, 18.0, dcam)) * smoothstep(0.5, 0.9, wrap);',
-      '  float glint = pow(max(dot(reflect(-L, N), V), 0.0), 240.0);',
-      '  col += uLit * glintMask * (0.4 + glint * 11.0);',
-      /* след: мягкая тень во вмятине, без пересвета валика */
-      '  float dentT = clamp(-vDef * 1.9, 0.0, 1.0);',
-      '  float rimT = clamp(vDef * 3.4, 0.0, 1.0);',
-      '  col = mix(col, uShadow, dentT * 0.32);',
-      '  col = mix(col, uLit, rimT * 0.10);',
-      /* туман */
-      '  float f = 1.0 - exp(-pow(dcam * uFogDensity, 2.0));',
-      '  f = max(f, smoothstep(38.0, 78.0, dcam) * 0.97);',
-      '  col = mix(col, uFogColor, clamp(f, 0.0, 1.0));',
-      '  col = pow(aces(col), vec3(1.0 / 2.2));',
-      '  gl_FragColor = vec4(col, 1.0);',
-      '}'
-    ].join('\n')
-  });
-  snowMat.uniforms.uHm.value = simRead.texture;
+      'uniform vec3 uLightDir; uniform vec3 uGlint;',
+      'varying vec2 vHmUv; varying float vDef; varying vec3 vWPos; varying vec3 vWNrm;',
+      SNOW_NOISE
+    ].join('\n') + '\n' + shader.fragmentShader;
+
+    shader.fragmentShader = shader.fragmentShader.replace(
+      '#include <normal_fragment_begin>',
+      [
+        '#include <normal_fragment_begin>',
+        '{',
+        '  vec2 texel = vec2(1.0 / 512.0);',
+        '  float dX = texture2D(uHm, vHmUv + vec2(texel.x, 0.0)).r - texture2D(uHm, vHmUv - vec2(texel.x, 0.0)).r;',
+        '  float dZ = texture2D(uHm, vHmUv + vec2(0.0, texel.y)).r - texture2D(uHm, vHmUv - vec2(0.0, texel.y)).r;',
+        '  float wx = (uFieldW / 512.0) * 2.0;',
+        '  float wz = ((uNear - uFar) / 512.0) * 2.0;',
+        '  vec3 nW = normalize(vWNrm + vec3(-dX / wx * 1.5, 0.0, dZ / wz * 1.5));',
+        '  vec2 mp = vWPos.xz * 26.0;',
+        '  float fw = max(fwidth(mp.x), fwidth(mp.y));',
+        '  float mFade = 1.0 - smoothstep(0.16, 0.62, fw);',
+        '  vec2 gq = vec2(vn(mp) - 0.5, vn(mp + 19.7) - 0.5);',
+        '  nW = normalize(nW + vec3(gq.x, 0.0, gq.y) * 0.06 * mFade);',
+        '  normal = normalize((viewMatrix * vec4(nW, 0.0)).xyz);',
+        '}'
+      ].join('\n')
+    );
+
+    shader.fragmentShader = shader.fragmentShader.replace(
+      '#include <dithering_fragment>',
+      [
+        '#include <dithering_fragment>',
+        '{',
+        '  vec3 Vv = normalize(vViewPosition);',
+        '  vec3 Lv = normalize((viewMatrix * vec4(uLightDir, 0.0)).xyz);',
+        '  vec3 nV = normalize(normal);',
+        '  float spec = pow(max(dot(reflect(-Lv, nV), Vv), 0.0), 220.0);',
+        '  float hs = fract(sin(dot(floor(vWPos.xz * 150.0), vec2(12.9898, 78.233))) * 43758.5453);',
+        '  float dcam = length(vViewPosition);',
+        '  float mask = step(0.982, hs) * (1.0 - smoothstep(8.0, 24.0, dcam));',
+        '  gl_FragColor.rgb += uGlint * mask * (0.30 + spec * 9.0);',
+        '}'
+      ].join('\n')
+    );
+  };
+  snowMat.customProgramCacheKey = function () { return 'snow-standard-v1'; };
+
+  snowUniforms.uHm.value = simRead.texture;
 
   const snow = new THREE.Mesh(snowGeo, snowMat);
   snow.frustumCulled = false;
+  snow.receiveShadow = true;
   scene.add(snow);
 
   /* ---------------- небо, луна, звёзды ---------------- */
@@ -637,6 +651,8 @@ function init() {
         if (!p.inst) {
           p.inst = new THREE.InstancedMesh(p.geo, p.mat, spots.length);
           p.inst.frustumCulled = false;
+          p.inst.castShadow = true;
+          p.inst.receiveShadow = true;
           root.add(p.inst);
           models.instances++;
         }
@@ -669,9 +685,9 @@ function init() {
 
   /* ---------- точки для леса, скал и гор ---------- */
 
-  const CLIFF_X = -16, CLIFF_Z = -44;
-  const CLIFF_TOP_Y = terrainHeight(CLIFF_X, CLIFF_Z) + 6.0;
-  const CATH_H = 12.0;
+  const CLIFF_X = -16, CLIFF_Z = -54;
+  const CLIFF_TOP_Y = terrainHeight(CLIFF_X, CLIFF_Z) + 3.5;
+  const CATH_H = 13.0;
 
   function farRow(seed, count) {
     const rnd = rand(seed);
@@ -739,13 +755,25 @@ function init() {
     return out;
   }
 
+  /* две тёмные ели у правого нижнего края (обрамление без предметов в центре) */
+  function rightEdge(seed, count) {
+    const rnd = rand(seed);
+    const out = [];
+    for (let i = 0; i < count; i++) {
+      const z = -8 - rnd() * 4;
+      const x = (0.60 + rnd() * 0.04) * (9 - z);
+      out.push({ x: x, z: z, s: 0.9 + rnd() * 0.2, r: rnd() * Math.PI * 2 });
+    }
+    return out;
+  }
+
   function cliffRow(seed, count) {
     const rnd = rand(seed);
     const out = [];
     for (let i = 0; i < count; i++) {
       const z = -42 - rnd() * 12;
       const x = -32 + rnd() * 16;
-      if (Math.hypot(x - CLIFF_X, z - CLIFF_Z) < 9) continue;
+      if (Math.hypot(x - CLIFF_X, z - CLIFF_Z) < 7) continue;
       out.push({ x: x, z: z, s: 0.8 + rnd() * 0.3, r: rnd() * Math.PI * 2 });
     }
     return out;
@@ -758,10 +786,11 @@ function init() {
     instanceTrees(gltf.scene, midGroup(102, 3, -1, -38, -54), 12.0); /* у подножия горы */
     instanceTrees(gltf.scene, midGroup(103, 5, 1, -28, -52), 11.0);  /* правый средний план */
     instanceTrees(gltf.scene, baseRow(104, 4), 9.5, 0.55);           /* подножие гор, центр-право */
-    instanceTrees(gltf.scene, cliffRow(105, 2), 10.0, 0.6);          /* у основания утёса */
+    instanceTrees(gltf.scene, cliffRow(105, 5), 10.0, 0.5);          /* у основания утёса */
     instanceTrees(gltf.scene, frameRow(106, -1, 2), 13.5, 0.9);      /* ели-рамки слева */
     instanceTrees(gltf.scene, frameRow(107, 1, 2), 13.5, 0.9);       /* ели-рамки справа */
     instanceTrees(gltf.scene, valleyRow(108, 3), 10.0, 0.55);        /* дымка у подножия */
+    instanceTrees(gltf.scene, rightEdge(109, 1), 11.0, 0.35);        /* правая кромка */
     renderer.shadowMap.needsUpdate = true;
     if (STILL) renderOnce();
   }, undefined, function (err) { models.failed.push('snow-pine-a'); if (err) console.error('pine-a', err); });
@@ -773,10 +802,11 @@ function init() {
     instanceTrees(gltf.scene, midGroup(202, 3, -1, -36, -52), 10.5);
     instanceTrees(gltf.scene, midGroup(203, 5, 1, -26, -50), 9.5);
     instanceTrees(gltf.scene, baseRow(204, 4), 8.5, 0.5);
-    instanceTrees(gltf.scene, cliffRow(205, 2), 9.0, 0.55);
+    instanceTrees(gltf.scene, cliffRow(205, 5), 9.0, 0.45);
     instanceTrees(gltf.scene, frameRow(206, -1, 2), 12.0, 0.85);
     instanceTrees(gltf.scene, frameRow(207, 1, 2), 12.0, 0.85);
     instanceTrees(gltf.scene, valleyRow(208, 3), 9.5, 0.5);
+    instanceTrees(gltf.scene, rightEdge(209, 1), 10.0, 0.3);
     renderer.shadowMap.needsUpdate = true;
     if (STILL) renderOnce();
   }, undefined, function (err) { models.failed.push('snow-pine-b'); if (err) console.error('pine-b', err); });
@@ -894,59 +924,31 @@ function init() {
     if (STILL) renderOnce();
   }, undefined, function () { models.failed.push('mountain-range'); });
 
-  /* ---------- заснеженные валуны ---------- */
 
 
-  /* ---------- передний план: фонарь и изгородь ---------- */
 
-  loader.load('assets/models/gothic-lantern.glb?v=4', function (gltf) {
+  /* ---------- тёмный хребет сразу за утёсом ---------- */
+
+  loader.load('assets/models/ridge.glb?v=5', function (gltf) {
     models.loaded++;
-    dimMaterials(gltf.scene, 0xffffff, { keepNormals: true, roughness: 0.9, env: 0.25, keepEmissive: true });
+    dimMaterials(gltf.scene, 0xffffff, { keepNormals: true, roughness: 0.92, env: 0.2 });
     const root = gltf.scene;
     const b = boxOf(root);
-    const LANT_H = 5.0;
-    const sc = LANT_H / Math.max(0.0001, b.size.y);
-    root.scale.setScalar(sc);
-    const holder = new THREE.Group();
-    holder.add(root);
-    const lx = 8.4, lz = -7;
-    holder.position.set(lx, terrainHeight(lx, lz), lz);   /* стоит на снегу, столб виден целиком */
-    holder.rotation.y = -0.45;
-    scene.add(holder);
-
-    /* огонь: только PointLight + эмиссив стекла, без спрайта-точки */
-    const warm = new THREE.PointLight(0xff9a3c, 30, 9, 2);
-    warm.position.set(0, LANT_H * 0.72, 0.25);
-    holder.add(warm);
-    /* если стекло в модели названо — подсвечиваем материал */
+    const s = 26 / Math.max(0.0001, b.size.y);
+    root.scale.setScalar(s);
     root.traverse(function (o) {
       if (!o.isMesh) return;
-      const mats = Array.isArray(o.material) ? o.material : [o.material];
-      mats.forEach(function (m) {
-        if (m && /glass|lamp|light|window|flame/i.test(m.name || '')) {
-          m.emissive = new THREE.Color(0xff9d3b);
-          m.emissiveIntensity = 1.5;
-          m.emissiveMap = m.map || null;
-          m.needsUpdate = true;
-        }
-      });
+      const mm = Array.isArray(o.material) ? o.material : [o.material];
+      mm.forEach(function (m) { if (m && m.color) m.color.multiplyScalar(1.35); });
     });
-    contactShadow(lx, lz, 4.0, 0.5, 1.2);
-    /* тёплое пятно на снегу под фонарём */
-    const lspill = new THREE.Mesh(new THREE.PlaneGeometry(6.0, 4.2), new THREE.MeshBasicMaterial({
-      map: radialTex(128, [[0, 'rgba(255, 165, 80, 0.55)'], [0.45, 'rgba(255, 130, 40, 0.2)'], [1, 'rgba(255, 120, 30, 0)']]),
-      transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, opacity: 0.42, fog: false
-    }));
-    lspill.rotation.x = -Math.PI / 2;
-    lspill.position.set(lx, terrainHeight(lx, lz) + 0.1, lz);
-    scene.add(lspill);
+    const holder = new THREE.Group();
+    holder.add(root);
+    holder.scale.set(4.6, 0.9, 1.6);
+    holder.position.set(-14, -3.2, -63);
+    scene.add(holder);
     renderer.shadowMap.needsUpdate = true;
     if (STILL) renderOnce();
-  }, undefined, function () { models.failed.push('gothic-lantern'); });
-
-
-  /* ridge.glb в сцене не используется: угловатые скалы заменены горным хребтом,
-     скалой под собором и валунами (stage 7) */
+  }, undefined, function () { models.failed.push('ridge'); });
 
   /* ---------------- снежная пыль из-под курсора ---------------- */
 
@@ -1135,7 +1137,7 @@ function init() {
     renderer.render(simScene, simCam);
     renderer.setRenderTarget(null);
     const tmp = simRead; simRead = simWrite; simWrite = tmp;
-    snowMat.uniforms.uHm.value = simRead.texture;
+    snowUniforms.uHm.value = simRead.texture;
     hasSegment = false;
   }
 
