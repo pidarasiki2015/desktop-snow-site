@@ -632,7 +632,7 @@ function init() {
   /* ели: все меши прототипа → InstancedMesh по варианту */
   /* ---------- ветки: локальные импульсы (vertex) и зоны очистки снега (fragment) ---------- */
 
-  const BRANCH_N = 10, CLEAR_N = 12;
+  const BRANCH_N = 10, CLEAR_N = 16;
   const uBranchPosArr = [];
   const uBranchDirArr = [];
   const uSnowClearArr = [];
@@ -644,7 +644,9 @@ function init() {
   const branchUniforms = {
     uBranchPos: { value: uBranchPosArr },
     uBranchDir: { value: uBranchDirArr },
-    uSnowClear: { value: uSnowClearArr }
+    uSnowClear: { value: uSnowClearArr },
+    uBranchCount: { value: 0 },
+    uClearCount: { value: 0 }
   };
 
   const swayTrees = [];
@@ -661,8 +663,10 @@ function init() {
       shader.uniforms.uBranchPos = branchUniforms.uBranchPos;
       shader.uniforms.uBranchDir = branchUniforms.uBranchDir;
       shader.uniforms.uSnowClear = branchUniforms.uSnowClear;
+      shader.uniforms.uBranchCount = branchUniforms.uBranchCount;
+      shader.uniforms.uClearCount = branchUniforms.uClearCount;
 
-      shader.vertexShader = 'uniform vec4 uBranchPos[10];\nuniform vec4 uBranchDir[10];\nvarying vec3 vWorldPosP;\nvarying float vNrmY;\n' + shader.vertexShader;
+      shader.vertexShader = 'uniform vec4 uBranchPos[10];\nuniform vec4 uBranchDir[10];\nuniform vec4 uSnowClear[16];\nuniform int uBranchCount;\nuniform int uClearCount;\nvarying vec3 vWorldPosP;\nvarying float vNrmY;\n' + shader.vertexShader;
       shader.vertexShader = shader.vertexShader.replace(
         '#include <begin_vertex>',
         [
@@ -673,18 +677,32 @@ function init() {
           '  vec4 wpB = modelMatrix * vec4(transformed, 1.0);',
           '#endif',
           '  vec3 bDispW = vec3(0.0);',
-          '  float radW = smoothstep(0.25, 1.1, length(position.xz));',
+          '  float radW = smoothstep(0.12, 0.65, length(position.xz));',
           '  for (int bi = 0; bi < 10; bi++) {',
+          '    if (bi >= uBranchCount) break;',
           '    float ampB = uBranchPos[bi].w;',
           '    if (ampB <= 0.0001) continue;',
           '    vec4 bd = uBranchDir[bi];',
           '    float fall = 1.0 - smoothstep(bd.w * 0.35, bd.w, distance(wpB.xyz, uBranchPos[bi].xyz));',
           '    if (fall <= 0.0) continue;',
-          '    bDispW += fall * radW * ampB * (vec3(0.0, 0.55, 0.0) + normalize(bd.xyz) * 0.55);',
+          '    bDispW += fall * radW * ampB * (vec3(0.0, 0.95, 0.0) + normalize(bd.xyz) * 0.95);',
           '  }',
           '#ifdef USE_INSTANCING',
           '  transformed += transpose(mat3(instanceMatrix)) * bDispW / max(dot(instanceMatrix[0].xyz, instanceMatrix[0].xyz), 1e-4);',
           '#endif',
+          '  float clearV = 0.0;',
+          '  for (int ci = 0; ci < 16; ci++) {',
+          '    if (ci >= uClearCount) break;',
+          '    float cw = uSnowClear[ci].w;',
+          '    if (cw <= 0.001) continue;',
+          '    float cf = 1.0 - smoothstep(0.0, 2.8, distance(wpB.xyz, uSnowClear[ci].xyz));',
+          '    clearV = max(clearV, cw * cf);',
+          '  }',
+          '  if (clearV > 0.001 && normal.y > 0.18) {',
+          '    float invS = inversesqrt(max(dot(instanceMatrix[0].xyz, instanceMatrix[0].xyz), 1e-6));',
+          '    transformed -= normal * (0.34 * clearV * invS);',
+          '    transformed.y -= 0.18 * clearV * invS;',
+          '  }',
           '#ifdef USE_INSTANCING',
           '  vWorldPosP = (modelMatrix * instanceMatrix * vec4(transformed, 1.0)).xyz;',
           '#else',
@@ -694,7 +712,7 @@ function init() {
         ].join('\n')
       );
 
-      shader.fragmentShader = 'uniform vec4 uSnowClear[12];\nvarying vec3 vWorldPosP;\nvarying float vNrmY;\n' + shader.fragmentShader;
+      shader.fragmentShader = 'uniform vec4 uSnowClear[16];\nuniform int uClearCount;\nvarying vec3 vWorldPosP;\nvarying float vNrmY;\n' + shader.fragmentShader;
       shader.fragmentShader = shader.fragmentShader.replace(
         '#include <map_fragment>',
         [
@@ -702,13 +720,14 @@ function init() {
           '  float lumS = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));',
           '  float snowMask = smoothstep(0.2, 0.6, vNrmY) * smoothstep(0.25, 0.6, lumS);',
           '  float clearW = 0.0;',
-          '  for (int ci = 0; ci < 12; ci++) {',
+          '  for (int ci = 0; ci < 16; ci++) {',
+          '    if (ci >= uClearCount) break;',
           '    float cw = uSnowClear[ci].w;',
           '    if (cw <= 0.001) continue;',
-          '    float f = 1.0 - smoothstep(0.0, 2.4, distance(vWorldPosP, uSnowClear[ci].xyz));',
+          '    float f = 1.0 - smoothstep(0.0, 2.8, distance(vWorldPosP, uSnowClear[ci].xyz));',
           '    clearW = max(clearW, cw * f);',
           '  }',
-          '  diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.035, 0.065, 0.11), clamp(clearW, 0.0, 1.0) * snowMask);'
+          '  diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.025, 0.055, 0.045), clamp(clearW, 0.0, 1.0) * snowMask);'
         ].join('\n')
       );
     };
@@ -1118,9 +1137,9 @@ function init() {
   const shedGeo = new THREE.BufferGeometry();
   shedGeo.setAttribute('position', new THREE.BufferAttribute(shedPos, 3));
   const shedMat = new THREE.PointsMaterial({
-    size: 0.44,
-    map: radialTex(64, [[0, 'rgba(255,255,255,1)'], [0.5, 'rgba(255,255,255,0.65)'], [1, 'rgba(255,255,255,0)']]),
-    color: 0xeaf4ff, transparent: true, opacity: 0.92,
+    size: 0.90,
+    map: radialTex(64, [[0, 'rgba(255,255,255,1)'], [0.45, 'rgba(255,255,255,0.95)'], [0.75, 'rgba(245,250,255,0.55)'], [1, 'rgba(255,255,255,0)']]),
+    color: 0xf4f9ff, transparent: true, opacity: 0.95,
     depthWrite: false, sizeAttenuation: true, alphaTest: 0.02
   });
   const shedPts = new THREE.Points(shedGeo, shedMat);
@@ -1146,10 +1165,11 @@ function init() {
     let m = 0;
     for (let i = 0; i < CLEAR_N; i++) {
       const c = clearSlots[i];
-      if (c.age > 4.5) continue;
+      if (c.age > 5.5) continue;
       const d = Math.hypot(x - c.x, y - c.y, z - c.z);
       const f = 1 - Math.min(1, d / 2.0);
-      m = Math.max(m, Math.max(0, 1 - c.age / 4.5) * f);
+      const cwNow = c.age < 2.0 ? 1.0 : Math.max(0, 1 - (c.age - 2.0) / 3.5);
+      m = Math.max(m, cwNow * f);
     }
     return m;
   }
@@ -1163,16 +1183,24 @@ function init() {
       uBranchPosArr[i].set(sB.x, sB.y, sB.z, Math.max(0, amp));
       uBranchDirArr[i].set(sB.dx, sB.dy, sB.dz, 2.2);
     }
+    let clearUsed = 0, branchUsed = 0;
     for (let i = 0; i < CLEAR_N; i++) {
       const c = clearSlots[i];
-      if (c.age > 4.5) { uSnowClearArr[i].w = 0; continue; }
+      if (c.age > 5.5) { uSnowClearArr[i].w = 0; continue; }
       c.age += dt;
-      uSnowClearArr[i].set(c.x, c.y, c.z, Math.max(0, 1 - c.age / 4.5));
+      const cwRegrow = c.age < 2.0 ? 1.0 : Math.max(0, 1 - (c.age - 2.0) / 3.5);
+      uSnowClearArr[i].set(c.x, c.y, c.z, cwRegrow);
+      clearUsed = Math.max(clearUsed, i + 1);
     }
+    for (let i = 0; i < BRANCH_N; i++) {
+      if (branchSlots[i].age <= 2.5) branchUsed = Math.max(branchUsed, i + 1);
+    }
+    branchUniforms.uClearCount.value = clearUsed;
+    branchUniforms.uBranchCount.value = branchUsed;
   }
 
   function spawnShed(hit, dir) {
-    const n = 24 + Math.floor(Math.random() * 9);
+    const n = 45 + Math.floor(Math.random() * 16);
     for (let k = 0; k < n; k++) {
       const i = shedCur; shedCur = (shedCur + 1) % SHED;
       const ang = Math.random() * Math.PI * 2;
@@ -1181,7 +1209,7 @@ function init() {
       shedPos[i * 3 + 1] = hit.y + (Math.random() - 0.35) * 0.6;
       shedPos[i * 3 + 2] = hit.z + Math.sin(ang) * rr;
       shedVel[i * 3] = dir.x * 0.9 + (Math.random() - 0.5) * 0.5;
-      shedVel[i * 3 + 1] = 0.45 - Math.random() * 0.2;
+      shedVel[i * 3 + 1] = 0.35 - Math.random() * 0.2;
       shedVel[i * 3 + 2] = dir.z * 0.9 + (Math.random() - 0.5) * 0.5;
       shedLife[i] = 3.2;
     }
@@ -1194,7 +1222,7 @@ function init() {
       if (shedLife[i] <= 0) continue;
       shedLife[i] -= dt;
       const i3 = i * 3;
-      shedVel[i3 + 1] -= 5.8 * dt;
+      shedVel[i3 + 1] -= 6.5 * dt;
       shedPos[i3] += (shedVel[i3] + Math.sin(shedLife[i] * 5.0 + i) * 0.12) * dt;
       shedPos[i3 + 1] += shedVel[i3 + 1] * dt;
       shedPos[i3 + 2] += (shedVel[i3 + 2] + Math.cos(shedLife[i] * 4.0 + i) * 0.12) * dt;
@@ -1235,7 +1263,7 @@ function init() {
       const py = _rayO.y + _rayD.y * tt;
       const pz = _rayO.z + _rayD.z * tt;
       const d = Math.hypot(px - t.pos.x, py - cy, pz - t.pos.z);
-      const hitR = t.r * 0.95 + 0.4;
+      const hitR = t.r * 1.25 + 0.7;
       if (d > hitR) continue;
       if (tt < bestT) { bestT = tt; bestTree = t; bestX = px; bestY = py; bestZ = pz; }
     }
@@ -1244,7 +1272,7 @@ function init() {
     if (clearAt(bestX, bestY, bestZ) < 0.35 && bestTree.snowCool <= 0) {
       spawnShed(_hitP, _swipe);
       pushBranch(_hitP, _swipe, strength);
-      bestTree.snowCool = 0.25;
+      bestTree.snowCool = 0.35;
     } else {
       pushBranch(_hitP, _swipe, strength * 0.45);
     }
