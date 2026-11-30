@@ -50,7 +50,7 @@ function init() {
 
   const scene = new THREE.Scene();
   const FOG = new THREE.Color(0x07111f);
-  const FOG_DENSITY = 0.018;
+  const FOG_DENSITY = 0.017;
   scene.fog = new THREE.FogExp2(FOG.getHex(), FOG_DENSITY);
 
   const camera = new THREE.PerspectiveCamera(46, 1, 0.1, 400);
@@ -76,10 +76,10 @@ function init() {
   moonLight.shadow.bias = -0.0012;
   moonLight.shadow.normalBias = 0.05;
   scene.add(moonLight);
-  const hemi = new THREE.HemisphereLight(0x4c74a6, 0x1b3252, 0.65);
+  const hemi = new THREE.HemisphereLight(0x5a7fa8, 0x1b3252, 0.85);
   scene.add(hemi);
   /* заполняющий свет: поднимает теневые стороны башни и елей */
-  const fill = new THREE.DirectionalLight(0x8fb0d6, 0.6);
+  const fill = new THREE.DirectionalLight(0x9dbde0, 1.05);
   fill.position.set(20, 11, -18);
   scene.add(fill);
 
@@ -605,51 +605,57 @@ function init() {
   function treeSpots(seed, count, minR) {
     const rnd = rand(seed);
     const out = [];
+    /* ели обрамляют кадр: правый борт 19–32°, левый 26–33° (силуэт собора 10–23°),
+       глубина 22–52 — ближние крупные, дальние растворяются в дымке */
     let guard = 0;
     while (out.length < count && guard++ < 400) {
       const side = rnd() < 0.5 ? -1 : 1;
-      const x = side * (10 + rnd() * 42);
-      const z = -8 - rnd() * 32;
-      if (Math.hypot(x + 15, z + 30) < minR) continue;
-      if (Math.abs(x) < 7.5) continue;
-      /* не загораживаем собор: коридор перед фасадом */
-      if (x > -33 && x < -9 && z > -46) continue;
-      out.push({ x: x, z: z, s: 0.7 + rnd() * 0.85, r: rnd() * Math.PI * 2 });
+      const z = -22 - rnd() * 30;
+      const aDeg = side < 0 ? (26 + rnd() * 6.5) : (19 + rnd() * 13);
+      const x = side * Math.tan(aDeg * Math.PI / 180) * (9 - z);
+      if (Math.hypot(x + 19, z + 56) < minR) continue;
+      let clash = false;
+      for (let i = 0; i < out.length; i++) {
+        if (Math.abs(Math.atan2(x, 9 - z) - Math.atan2(out[i].x, 9 - out[i].z)) < 0.02 &&
+            Math.abs(z - out[i].z) < 6) { clash = true; break; }
+      }
+      if (clash) continue;
+      out.push({ x: x, z: z, s: 0.85 + rnd() * 0.3, r: rnd() * Math.PI * 2 });
     }
     return out;
   }
 
-  loader.load('assets/models/snow-pine-a.glb', function (gltf) {
+  loader.load('assets/models/snow-pine-a.glb?v=2', function (gltf) {
     models.loaded++;
     dimMaterials(gltf.scene, 0x8797ab);
-    instanceTrees(gltf.scene, treeSpots(11, 15, 12), 13.5);
+    instanceTrees(gltf.scene, treeSpots(11, 7, 12), 12.0);
     renderer.shadowMap.needsUpdate = true;
     if (STILL) renderOnce();
   }, undefined, function () { models.failed.push('snow-pine-a'); });
 
-  loader.load('assets/models/snow-pine-b.glb', function (gltf) {
+  loader.load('assets/models/snow-pine-b.glb?v=2', function (gltf) {
     models.loaded++;
     dimMaterials(gltf.scene, 0x7f8fa4);
-    instanceTrees(gltf.scene, treeSpots(29, 13, 12), 11.5);
+    instanceTrees(gltf.scene, treeSpots(29, 7, 12), 10.5);
     renderer.shadowMap.needsUpdate = true;
     if (STILL) renderOnce();
   }, undefined, function () { models.failed.push('snow-pine-b'); });
 
-  loader.load('assets/models/gothic-cathedral.glb', function (gltf) {
+  loader.load('assets/models/gothic-cathedral.glb?v=2', function (gltf) {
     models.loaded++;
     dimMaterials(gltf.scene, 0x93a6bc);
 
     const root = gltf.scene;
     const b = boxOf(root);
-    const CATH_H = 31;
+    const CATH_H = 23;
     const sc = CATH_H / Math.max(0.0001, b.size.y);
     root.scale.setScalar(sc);
     const b2 = boxOf(root);
-    root.position.y -= b2.box.min.y + 1.6;   /* основание утоплено в снег */
+    root.position.y -= b2.box.min.y + 2.2;   /* основание утоплено в снег */
 
     const holder = new THREE.Group();
     holder.add(root);
-    holder.position.set(-21, 0, -50);
+    holder.position.set(-19, terrainHeight(-19, -56), -56);
     holder.rotation.y = 0.30;
 
     /* витраж и окна: тёплый янтарный свет */
@@ -657,7 +663,7 @@ function init() {
     root.traverse(function (o) {
       if (!o.isMesh) return;
       const mm = Array.isArray(o.material) ? o.material : [o.material];
-      mm.forEach(function (m) { if (m && m.color) m.color.multiplyScalar(1.95); });
+      mm.forEach(function (m) { if (m && m.color) m.color.multiplyScalar(2.9); });
     });
 
     const warm = new THREE.Color(0xff9d3b);
@@ -687,15 +693,18 @@ function init() {
     models.windowMats = litParts;
 
     /* тёплый локальный свет у фасада */
-    const warmLight = new THREE.PointLight(0xff8c2a, 46, 40, 2);
+    const warmLight = new THREE.PointLight(0xff8c2a, 64, 46, 2);
     warmLight.position.set(0, CATH_H * 0.34, 6.0);
     holder.add(warmLight);
 
     scene.add(holder);
-    contactShadow(-21, -50, 32, 0.62, 4.0);
+    const cb = new THREE.Box3().setFromObject(holder);
+    models.cathTopY = Math.round(cb.max.y * 100) / 100;
+    models.cathMinY = Math.round(cb.min.y * 100) / 100;
+    contactShadow(-19, -56, 30, 0.62, 4.0);
 
     /* тёплый отсвет витража на снегу перед фасадом */
-    const spillPos = new THREE.Vector3(-21, 0, -50).add(
+    const spillPos = new THREE.Vector3(-19, 0, -56).add(
       new THREE.Vector3(0, 0, 6.5).applyAxisAngle(new THREE.Vector3(0, 1, 0), 0.30)
     );
     const spill = new THREE.Mesh(new THREE.PlaneGeometry(26, 18), new THREE.MeshBasicMaterial({
@@ -709,20 +718,8 @@ function init() {
     if (STILL) renderOnce();
   }, undefined, function () { models.failed.push('gothic-cathedral'); });
 
-  loader.load('assets/models/ridge.glb', function (gltf) {
-    models.loaded++;
-    dimMaterials(gltf.scene, 0x9db2c8);
-    const root = gltf.scene;
-    const b = boxOf(root);
-    const s = 30 / Math.max(0.0001, b.size.y);
-    root.scale.setScalar(s);
-    const holder = new THREE.Group();
-    holder.add(root);
-    holder.scale.set(5.0, 0.85, 1.7);
-    holder.position.set(-2, -1.6, -58);
-    scene.add(holder);
-    if (STILL) renderOnce();
-  }, undefined, function () { models.failed.push('ridge'); });
+  /* хребет ridge.glb из сцены убран: угловатые скалы читались как низкополигональные
+     пирамиды на среднем плане; дальний план закрывают ели и дымка (DESIGN, stage 6) */
 
   /* ---------------- снежная пыль из-под курсора ---------------- */
 
@@ -978,6 +975,8 @@ function init() {
           logicMs: Math.round(logicMs * 100) / 100,
           calls: renderer.info.render.calls,
           triangles: renderer.info.render.triangles,
+          cathTop: models.cathTopY || null,
+          cathMin: models.cathMinY || null,
           trees: models.trees,
           treeInst: models.instances,
           models: models.loaded,
@@ -1019,6 +1018,12 @@ function init() {
         return [Math.round(cursorPt.x * 100) / 100, Math.round(cursorPt.y * 100) / 100, Math.round(cursorPt.z * 100) / 100];
       },
       setPointer: function (x, y) { pointer.x = x; pointer.y = y; return [x, y]; },
+      /* экранная проекция мировой точки — для проверки кадрирования (debug) */
+      project: function (x, y, z) {
+        const v = new THREE.Vector3(x, y, z).project(camera);
+        return [Math.round((v.x * 0.5 + 0.5) * window.innerWidth),
+                Math.round((-v.y * 0.5 + 0.5) * window.innerHeight)];
+      },
       advance: function (n) {
         for (let i = 0; i < n; i++) stepLogic(0.016);
         renderOnce();
