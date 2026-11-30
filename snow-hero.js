@@ -751,9 +751,10 @@ function init() {
     const out = [];
     let guard = 0;
     while (out.length < count && guard++ < 200) {
-      const x = -13.5 + rnd() * 6.5;
-      const z = -46 - rnd() * 6;
-      if (Math.hypot(x - CLIFF_X, z - CLIFF_Z) < 7) continue;
+      const x = -14 + rnd() * 9.5;
+      const z = -44 - rnd() * 9;
+      if (x > -9 && z > -48) continue;           /* не залезаем на светлый склон */
+      if (Math.hypot(x - CLIFF_X, z - CLIFF_Z) < 5.5) continue;
       out.push({ x: x, z: z, s: 0.9 + rnd() * 0.25, r: rnd() * Math.PI * 2 });
     }
     return out;
