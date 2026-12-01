@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Desktop Snow — живой снег на рабочем столе</title>
 <meta name="description" content="Нативный C++ оверлей с физикой сугробов, реакцией на курсор и мгновенной паузой в полноэкранных играх. Windows 10/11, портативный ZIP без установки.">
-<meta name="theme-color" content="#04070d">
+<meta name="theme-color" content="#040a14">
 <link rel="icon" href="favicon.ico">
 
 <meta property="og:type" content="website">
@@ -31,7 +31,20 @@
   }
 }
 </script>
-<link rel="stylesheet" href="style.css?v=15">
+<!-- сцена первого экрана: модули three, декодер Draco и основные GLB грузятся параллельно с HTML -->
+<link rel="modulepreload" href="https://unpkg.com/three@0.160.0/build/three.module.js">
+<link rel="modulepreload" href="https://unpkg.com/three@0.160.0/examples/jsm/loaders/GLTFLoader.js">
+<link rel="modulepreload" href="https://unpkg.com/three@0.160.0/examples/jsm/loaders/DRACOLoader.js">
+<link rel="modulepreload" href="https://unpkg.com/three@0.160.0/examples/jsm/utils/BufferGeometryUtils.js">
+<link rel="preload" href="https://unpkg.com/three@0.160.0/examples/jsm/libs/draco/draco_wasm_wrapper.js" as="fetch" crossorigin>
+<link rel="preload" href="https://unpkg.com/three@0.160.0/examples/jsm/libs/draco/draco_decoder.wasm" as="fetch" crossorigin>
+<link rel="preload" href="assets/models/gothic-cathedral.glb?v=3" as="fetch" crossorigin>
+<link rel="preload" href="assets/models/cathedral-cliff.glb?v=3" as="fetch" crossorigin>
+<link rel="preload" href="assets/models/snow-pine-a.glb?v=3" as="fetch" crossorigin>
+<link rel="preload" href="assets/models/snow-pine-b.glb?v=3" as="fetch" crossorigin>
+<link rel="preload" href="assets/models/mountain-range.glb?v=3" as="fetch" crossorigin>
+<link rel="preload" href="assets/models/ridge.glb?v=5" as="fetch" crossorigin>
+<link rel="stylesheet" href="style.css?v=16">
 </head>
 <body>
 
@@ -124,7 +137,7 @@
   <span id="toastText"></span>
 </div>
 
-<script type="module" src="snow-hero.js?v=205"></script>
+<script type="module" src="snow-hero.js?v=206"></script>
 <script src="app.js?v=10" defer></script>
 </body>
 </html>

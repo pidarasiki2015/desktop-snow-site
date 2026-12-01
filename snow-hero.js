@@ -9,7 +9,6 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
-import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 
 const canvas = document.getElementById('snowfield');
 if (canvas) init();
@@ -19,6 +18,7 @@ function init() {
   const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   const DEBUG = /[?&]debug/.test(location.search);
   const STILL = /[?&]still/.test(location.search);
+  const FORCE_HQ = /[?&]hq/.test(location.search);   /* полное качество даже на программном GL (проверка) */
 
   /* ---------------- детект программного рендерера ---------------- */
 
@@ -29,7 +29,7 @@ function init() {
     if (pctx) {
       const ext = pctx.getExtension('WEBGL_debug_renderer_info');
       const name = ext ? String(pctx.getParameter(ext.UNMASKED_RENDERER_WEBGL) || '') : '';
-      softGL = /swiftshader|llvmpipe|software|basic render/i.test(name);
+      softGL = !FORCE_HQ && /swiftshader|llvmpipe|software|basic render/i.test(name);
       const lose = pctx.getExtension('WEBGL_lose_context');
       if (lose) lose.loseContext();
     }
@@ -41,17 +41,83 @@ function init() {
     canvas, antialias: !softGL, alpha: false, powerPreference: 'high-performance'
   });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, softGL ? 1 : 1.5));
-  renderer.setClearColor(0x03060c, 1);
+  renderer.setClearColor(0x040a14, 1);
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.05;
   renderer.shadowMap.enabled = true;
-  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  /* PCF (не PCFSoft): только он учитывает shadow.radius в r160 */
+  renderer.shadowMap.type = THREE.PCFShadowMap;
   renderer.shadowMap.autoUpdate = false;   /* сцена статична: одна карта на загрузку */
 
+  /* небо: одна функция и для купола, и для воздушной перспективы тумана */
+  const SKY = {
+    top: new THREE.Color(0x02050c),
+    mid: new THREE.Color(0x0a172b),
+    bottom: new THREE.Color(0x071120),
+    glow: new THREE.Color(0x35597f),
+    moon: new THREE.Vector3(0.75, 0.375, -0.516).normalize()
+  };
+  const v3 = function (c) {
+    const a = c.isColor ? [c.r, c.g, c.b] : [c.x, c.y, c.z];
+    return 'vec3(' + a.map(function (n) { return n.toFixed(5); }).join(', ') + ')';
+  };
+  const SKY_GLSL = [
+    'vec3 skyAces(vec3 x){ x *= 0.6; return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0); }',
+    'vec3 skyColor(vec3 dr){',
+    '  float h = dr.y;',
+    '  vec3 c = mix(' + v3(SKY.bottom) + ', ' + v3(SKY.mid) + ', smoothstep(-0.02, 0.18, h));',
+    '  c = mix(c, ' + v3(SKY.top) + ', smoothstep(0.14, 0.78, h));',
+    /* широкое рассеянное лунное свечение: без диска, только мягкий градиент */
+    '  float m = max(dot(dr, ' + v3(SKY.moon) + '), 0.0);',
+    '  float g = (pow(m, 3.2) * 0.55 + pow(m, 1.35) * 0.14) * smoothstep(-0.10, 0.16, h);',
+    '  c += ' + v3(SKY.glow) + ' * g;',
+    /* дымка у горизонта: широкая + узкая полоса, в которой тонут дальние хребты */
+    '  c += vec3(0.022, 0.035, 0.052) * smoothstep(0.20, 0.0, abs(h));',
+    '  c += vec3(0.012, 0.018, 0.026) * smoothstep(0.07, 0.0, abs(h));',
+    '  return pow(skyAces(c * 1.15), vec3(1.0 / 2.2));',
+    '}'
+  ].join('\n');
+
+  /* туман: экспоненциальный по дистанции, но цвет берётся у неба за фрагментом,
+     поэтому дальние горы растворяются в небе, а не темнеют пятном.
+     FOG_MUL (define материала) ослабляет туман для собора */
+  (function installSkyFog() {
+    const C = THREE.ShaderChunk;
+    C.fog_pars_vertex = '#ifdef USE_FOG\n\tvarying float vFogDepth;\n\tvarying vec3 vFogWDir;\n#endif';
+    C.fog_vertex = '#ifdef USE_FOG\n\tvFogDepth = - mvPosition.z;\n\tvFogWDir = transpose( mat3( viewMatrix ) ) * mvPosition.xyz;\n#endif';
+    C.fog_pars_fragment = [
+      '#ifdef USE_FOG',
+      '\tuniform vec3 fogColor;',
+      '\tvarying float vFogDepth;',
+      '\tvarying vec3 vFogWDir;',
+      '\t#ifdef FOG_EXP2',
+      '\t\tuniform float fogDensity;',
+      '\t#else',
+      '\t\tuniform float fogNear;',
+      '\t\tuniform float fogFar;',
+      '\t#endif',
+      SKY_GLSL,
+      '#endif'
+    ].join('\n');
+    C.fog_fragment = [
+      '#ifdef USE_FOG',
+      '\t#ifdef FOG_EXP2',
+      '\t\tfloat fogFactor = 1.0 - exp( - fogDensity * fogDensity * vFogDepth * vFogDepth );',
+      '\t#else',
+      '\t\tfloat fogFactor = smoothstep( fogNear, fogFar, vFogDepth );',
+      '\t#endif',
+      '\t#ifdef FOG_MUL',
+      '\t\tfogFactor *= FOG_MUL;',
+      '\t#endif',
+      '\tvec3 fogSky = mix( fogColor, skyColor( normalize( vFogWDir ) ), 0.85 );',
+      '\tgl_FragColor.rgb = mix( gl_FragColor.rgb, fogSky, fogFactor );',
+      '#endif'
+    ].join('\n');
+  })();
+
   const scene = new THREE.Scene();
-  const FOG = new THREE.Color(0x071120);
-  const FOG_DENSITY = 0.019;
-  scene.fog = new THREE.FogExp2(FOG.getHex(), FOG_DENSITY);
+  const FOG_DENSITY = 0.0148;
+  scene.fog = new THREE.FogExp2(0x0b1626, FOG_DENSITY);
 
   const camera = new THREE.PerspectiveCamera(46, 1, 0.1, 400);
   const CAM_BASE = new THREE.Vector3(0, 3.0, 9.0);
@@ -88,19 +154,25 @@ function init() {
   /* низкий скользящий лунный свет: жёсткий контровой ключ сбоку-сзади */
   const MOON_DIR = new THREE.Vector3(-34, 15, -18).normalize();
   const moonLight = new THREE.DirectionalLight(0xd8ebff, 2.8);
-  moonLight.position.copy(MOON_DIR).multiplyScalar(70);
+  /* плотная теневая камера 60×46 м (≈34 текселя/м); центр сдвинут на видимую
+     долину: ближний снег, ели-рамки, утёс и средний план в ней целиком */
+  const SHADOW_CENTER = new THREE.Vector3(10.3, 0, -23.2);
+  moonLight.target.position.copy(SHADOW_CENTER);
+  moonLight.position.copy(SHADOW_CENTER).addScaledVector(MOON_DIR, 75);
   moonLight.castShadow = true;
   moonLight.shadow.mapSize.set(2048, 2048);
   moonLight.shadow.camera.near = 1;
-  moonLight.shadow.camera.far = 140;
-  moonLight.shadow.camera.left = -42;
-  moonLight.shadow.camera.right = 42;
-  moonLight.shadow.camera.top = 34;
-  moonLight.shadow.camera.bottom = -30;
+  moonLight.shadow.camera.far = 130;
+  moonLight.shadow.camera.left = -30;
+  moonLight.shadow.camera.right = 30;
+  moonLight.shadow.camera.top = 24;
+  moonLight.shadow.camera.bottom = -22;
   moonLight.shadow.camera.updateProjectionMatrix();
-  moonLight.shadow.bias = -0.0005;
-  moonLight.shadow.normalBias = 0.035;
+  moonLight.shadow.bias = -0.0003;
+  moonLight.shadow.normalBias = 0.015;
+  moonLight.shadow.radius = 2.5;
   scene.add(moonLight);
+  scene.add(moonLight.target);
   /* небесная подсветка убрана до минимума: тени должны быть глубокими */
   const hemi = new THREE.HemisphereLight(0x264673, 0x040811, 0.15);
   scene.add(hemi);
@@ -370,6 +442,8 @@ function init() {
       'uniform float uNear; uniform float uFar; uniform float uFieldW;',
       'uniform vec3 uLightDir; uniform vec3 uGlint;',
       'varying vec2 vHmUv; varying float vDef; varying vec3 vWPos; varying vec3 vWNrm;',
+      'float gMoonVis = 1.0;',                 /* видимость луны (тень) из цикла освещения */
+      'vec3 gSnowNW = vec3(0.0, 1.0, 0.0);',   /* мировая нормаль снега с вмятинами */
       SNOW_NOISE
     ].join('\n') + '\n' + shader.fragmentShader;
 
@@ -390,8 +464,32 @@ function init() {
         '  float mFade = 1.0 - smoothstep(0.16, 0.62, fw);',
         '  vec2 gq = vec2(vn(mp) - 0.5, vn(mp + 19.7) - 0.5);',
         '  nW = normalize(nW + vec3(gq.x, 0.0, gq.y) * 0.06 * mFade);',
+        '  gSnowNW = nW;',
         '  normal = normalize((viewMatrix * vec4(nW, 0.0)).xyz);',
         '}'
+      ].join('\n')
+    );
+
+    /* видимость луны: тот же getShadow, что гасит directLight, — без второй выборки */
+    const DIR_SHADOW = 'directLight.color *= ( directLight.visible && receiveShadow ) ? getShadow( directionalShadowMap[ i ], directionalLightShadow.shadowMapSize, directionalLightShadow.shadowBias, directionalLightShadow.shadowRadius, vDirectionalShadowCoord[ i ] ) : 1.0;';
+    shader.fragmentShader = shader.fragmentShader.replace(
+      '#include <lights_fragment_begin>',
+      THREE.ShaderChunk.lights_fragment_begin.replace(DIR_SHADOW,
+        '{ float shMoon = ( directLight.visible && receiveShadow ) ? getShadow( directionalShadowMap[ i ], directionalLightShadow.shadowMapSize, directionalLightShadow.shadowBias, directionalLightShadow.shadowRadius, vDirectionalShadowCoord[ i ] ) : 1.0; directLight.color *= shMoon; gMoonVis = min(gMoonVis, shMoon); }')
+    );
+
+    /* тени елей и следы курсора: насыщенный холодный синий вместо чёрных провалов */
+    shader.fragmentShader = shader.fragmentShader.replace(
+      '#include <opaque_fragment>',
+      [
+        '{',
+        '  float shade = 1.0 - gMoonVis;',
+        '  outgoingLight += diffuseColor.rgb * vec3(0.006, 0.011, 0.022) * shade;',
+        '  outgoingLight *= mix(vec3(1.0), vec3(0.90, 0.96, 1.10), shade * 0.85);',
+        '  float trail = smoothstep(-0.015, -0.20, vDef);',
+        '  outgoingLight *= mix(vec3(1.0), vec3(0.78, 0.89, 1.10), trail);',
+        '}',
+        '#include <opaque_fragment>'
       ].join('\n')
     );
 
@@ -399,20 +497,30 @@ function init() {
       '#include <dithering_fragment>',
       [
         '#include <dithering_fragment>',
+        /* кристаллы: у каждой ячейки ~1.7 см своя «грань»; вспышка зависит от
+           направления взгляда, поэтому искры мерцают при параллаксе камеры */
         '{',
-        '  vec3 Vv = normalize(vViewPosition);',
-        '  vec3 Lv = normalize((viewMatrix * vec4(uLightDir, 0.0)).xyz);',
-        '  vec3 nV = normalize(normal);',
-        '  float spec = pow(max(dot(reflect(-Lv, nV), Vv), 0.0), 220.0);',
-        '  float hs = fract(sin(dot(floor(vWPos.xz * 150.0), vec2(12.9898, 78.233))) * 43758.5453);',
-        '  float dcam = length(vViewPosition);',
-        '  float mask = step(0.982, hs) * (1.0 - smoothstep(8.0, 24.0, dcam));',
-        '  gl_FragColor.rgb += uGlint * mask * (0.30 + spec * 9.0);',
+        '  vec3 Vw = normalize(cameraPosition - vWPos);',
+        '  vec3 Lw = normalize(uLightDir);',
+        '  vec2 gp = vWPos.xz * 60.0;',
+        '  vec2 gc = floor(gp);',
+        '  float r1 = h21(gc), r2 = h21(gc + 17.31), r3 = h21(gc + 41.73);',
+        '  vec2 jit = vec2(h21(gc + 3.1), h21(gc + 7.9)) * 0.6 + 0.2;',
+        '  float pt = smoothstep(0.26, 0.05, length(gp - gc - jit));',
+        '  vec3 fac = normalize(vec3(r1 - 0.5, 1.0, r2 - 0.5));',
+        '  float ph = fract(r3 * 23.0 + dot(Vw, fac) * 9.0 + dot(Lw, fac) * 3.0);',
+        '  float flash = smoothstep(0.93, 1.0, ph) * step(0.5, r3);',
+        '  float spec = pow(max(dot(reflect(-Lw, gSnowNW), Vw), 0.0), 24.0);',
+        '  float dcam = length(cameraPosition - vWPos);',
+        '  float nearF = 1.0 - smoothstep(5.0, 26.0, dcam);',
+        '  float aa = 1.0 - smoothstep(0.30, 0.85, max(fwidth(gp.x), fwidth(gp.y)));',
+        '  float glint = pt * flash * nearF * aa * (0.25 + 0.75 * gMoonVis) * (0.7 + spec * 3.0);',
+        '  gl_FragColor.rgb += uGlint * glint * 1.15;',
         '}'
       ].join('\n')
     );
   };
-  snowMat.customProgramCacheKey = function () { return 'snow-standard-v1'; };
+  snowMat.customProgramCacheKey = function () { return 'snow-standard-v2'; };
 
   snowUniforms.uHm.value = simRead.texture;
 
@@ -427,32 +535,11 @@ function init() {
     new THREE.SphereGeometry(240, 32, 20),
     new THREE.ShaderMaterial({
       side: THREE.BackSide, depthWrite: false, fog: false,
-      uniforms: {
-        uTop: { value: new THREE.Color(0x02050c) },
-        uMid: { value: new THREE.Color(0x0a172b) },
-        uBottom: { value: new THREE.Color(0x071120) },
-        uMoonDir: { value: new THREE.Vector3(0.75, 0.375, -0.516) },
-        uGlow: { value: new THREE.Color(0x35597f) }
-      },
       vertexShader: 'varying vec3 vPos; void main(){ vPos = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
       fragmentShader: [
-        'uniform vec3 uTop; uniform vec3 uMid; uniform vec3 uBottom; uniform vec3 uMoonDir; uniform vec3 uGlow;',
+        SKY_GLSL,
         'varying vec3 vPos;',
-        'vec3 aces(vec3 x){ x *= 0.6; return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0); }',
-        'void main(){',
-        '  vec3 dr = normalize(vPos);',
-        '  float h = dr.y;',
-        '  vec3 c = mix(uBottom, uMid, smoothstep(-0.02, 0.18, h));',
-        '  c = mix(c, uTop, smoothstep(0.14, 0.78, h));',
-        /* широкое рассеянное лунное свечение: без диска, только мягкий градиент */
-        '  float m = max(dot(dr, normalize(uMoonDir)), 0.0);',
-        '  float sky = pow(m, 3.2) * 0.55 + pow(m, 1.35) * 0.14;',
-        '  sky *= smoothstep(-0.10, 0.16, h);',
-        '  c += uGlow * sky;',
-        /* лёгкая дымка у горизонта */
-        '  c += vec3(0.022, 0.035, 0.052) * smoothstep(0.20, 0.0, abs(h));',
-        '  gl_FragColor = vec4(pow(aces(c * 1.15), vec3(1.0 / 2.2)), 1.0);',
-        '}'
+        'void main(){ gl_FragColor = vec4(skyColor(normalize(vPos)), 1.0); }'
       ].join('\n')
     })
   );
@@ -605,11 +692,12 @@ function init() {
     return { box: b, size: s };
   }
 
-  /* контактная тень: мягкое тёмное пятно под объектом */
+  /* контактная тень: мягкое холодно-синее пятно под объектом (реальная тень есть,
+     пятно только «сажает» ствол в снег) */
   const contactTex = radialTex(128, [
-    [0, 'rgba(2, 5, 10, 0.62)'],
-    [0.55, 'rgba(2, 5, 10, 0.28)'],
-    [1, 'rgba(2, 5, 10, 0)']
+    [0, 'rgba(6, 14, 30, 0.55)'],
+    [0.55, 'rgba(6, 14, 30, 0.22)'],
+    [1, 'rgba(6, 14, 30, 0)']
   ]);
   const contactGeo = new THREE.PlaneGeometry(1, 1);
   const SHADOW_DIR_X = -MOON_DIR.x, SHADOW_DIR_Z = -MOON_DIR.z;
@@ -629,18 +717,26 @@ function init() {
     scene.add(m);
   }
 
-  /* ели: все меши прототипа → InstancedMesh по варианту */
-  /* ---------- ветки: локальные импульсы (vertex) и зоны очистки снега (fragment) ---------- */
+  /* ---------- ели: упругие лапы (vertex) и сбитый снег (fragment) ----------
+     Импульсы и зоны хранятся в мировых координатах. Рычаг лапы считается от оси
+     ствола по реальным габаритам модели (uTreeMaxR / uTreeMaxY): ствол и вершина
+     неподвижны, концы лап пружинят. Слоты смешиваются нормированным soft-max —
+     смещение никогда не больше самого сильного слота (никакого += наложения). */
 
-  const BRANCH_N = 8, CLEAR_N = 10;
-  const uBranchPosArr = [];
-  const uBranchDirArr = [];
-  const uSnowClearArr = [];
+  const BRANCH_N = 12, CLEAR_N = 20;
+  const BRANCH_RADIUS = 2.0;   /* м: зона влияния одного касания */
+  const BRANCH_LIFE = 1.6;     /* exp(-3.8 * 1.6) ≈ 0.2 % */
+  const BRANCH_GAIN = 0.30;    /* м прогиба кончика лапы на единицу силы */
+  const BRANCH_MAX = 0.42;     /* м: предел смещения */
+  const CLEAR_R = 1.2;
+  const CLEAR_ON = 0.15, CLEAR_HOLD = 2.5, CLEAR_BACK = 3.5;
+
+  const uBranchPosArr = [], uBranchDirArr = [], uSnowClearArr = [];
   for (let i = 0; i < BRANCH_N; i++) {
-    uBranchPosArr.push(new THREE.Vector4(0, 0, 0, 0));
-    uBranchDirArr.push(new THREE.Vector4(0, 1, 0, 1.8));
+    uBranchPosArr.push(new THREE.Vector4(0, -999, 0, 0));   /* xyz: точка касания, w: амплитуда со знаком */
+    uBranchDirArr.push(new THREE.Vector4(0, 1, 0, 0));      /* xyz: направление, w: огибающая (вес) */
   }
-  for (let i = 0; i < CLEAR_N; i++) uSnowClearArr.push(new THREE.Vector4(0, 0, 0, 0));
+  for (let i = 0; i < CLEAR_N; i++) uSnowClearArr.push(new THREE.Vector4(0, -999, 0, 0));
   const branchUniforms = {
     uBranchPos: { value: uBranchPosArr },
     uBranchDir: { value: uBranchDirArr },
@@ -649,156 +745,207 @@ function init() {
     uClearCount: { value: 0 }
   };
 
+  const PINE_VERT_PARS = [
+    '#define BRANCH_N ' + BRANCH_N,
+    '#define BRANCH_RADIUS ' + BRANCH_RADIUS.toFixed(3),
+    '#define BRANCH_GAIN ' + BRANCH_GAIN.toFixed(3),
+    '#define BRANCH_MAX ' + BRANCH_MAX.toFixed(3),
+    'uniform vec4 uBranchPos[BRANCH_N];',
+    'uniform vec4 uBranchDir[BRANCH_N];',
+    'uniform int uBranchCount;',
+    'uniform vec2 uTreeAxis;',
+    'uniform float uTreeMaxR;',
+    'uniform float uTreeMinY;',
+    'uniform float uTreeMaxY;',
+    'varying vec3 vWorldPosP;',
+    'varying vec3 vWNrm;',
+    'varying vec2 vTreeRY;'
+  ].join('\n');
+
+  const PINE_VERT_MAIN = [
+    '#include <begin_vertex>',
+    '{',
+    '  float pR = length(position.xz - uTreeAxis);',
+    '  vTreeRY = vec2(pR / uTreeMaxR, clamp((position.y - uTreeMinY) / max(uTreeMaxY - uTreeMinY, 1e-4), 0.0, 1.0));',
+    '  mat4 instM = mat4(1.0);',
+    '#ifdef USE_INSTANCING',
+    '  instM = instanceMatrix;',
+    '#endif',
+    '  vec3 wpB = (modelMatrix * instM * vec4(transformed, 1.0)).xyz;',
+    /* ствол закреплён, лапа работает как консоль */
+    '  float lever = smoothstep(0.15 * uTreeMaxR, 0.78 * uTreeMaxR, pR);',
+    '  if (uBranchCount > 0 && lever > 0.0) {',
+    '    float wSum = 0.0;',
+    '    vec3 dSum = vec3(0.0);',
+    '    for (int bi = 0; bi < BRANCH_N; bi++) {',
+    '      if (bi >= uBranchCount) break;',
+    '      float envB = uBranchDir[bi].w;',
+    '      if (envB <= 1e-4) continue;',
+    '      float fall = 1.0 - smoothstep(0.35 * BRANCH_RADIUS, BRANCH_RADIUS, distance(wpB, uBranchPos[bi].xyz));',
+    '      float w = envB * fall;',
+    '      if (w <= 1e-5) continue;',
+    '      w *= w; w *= w;',          /* soft-max: доминирует сильнейший слот, без скачков между слотами */
+    '      wSum += w;',
+    '      dSum += w * (uBranchPos[bi].w * fall) * uBranchDir[bi].xyz;',
+    '    }',
+    '    if (wSum > 0.0) {',
+    '      float tip = clamp(pR / uTreeMaxR, 0.0, 1.0);',
+    '      vec3 dispW = (dSum / wSum) * lever * (0.55 + 0.45 * tip * tip) * BRANCH_GAIN;',
+    '      float dl = length(dispW);',
+    '      if (dl > BRANCH_MAX) dispW *= BRANCH_MAX / dl;',
+    '      mat3 im3 = mat3(modelMatrix) * mat3(instM);',
+    /* мир → локаль: поворот и равномерный масштаб, поэтому transpose / s² */
+    '      transformed += transpose(im3) * dispW / max(dot(im3[0], im3[0]), 1e-8);',
+    '      wpB += dispW;',
+    '    }',
+    '  }',
+    '  vWorldPosP = wpB;',
+    '  vWNrm = normalize(mat3(modelMatrix) * mat3(instM) * normal);',
+    '}'
+  ].join('\n');
+
+  const PINE_FRAG_PARS = [
+    '#define CLEAR_N ' + CLEAR_N,
+    '#define CLEAR_R ' + CLEAR_R.toFixed(3),
+    'uniform vec4 uSnowClear[CLEAR_N];',
+    'uniform int uClearCount;',
+    'varying vec3 vWorldPosP;',
+    'varying vec3 vWNrm;',
+    'varying vec2 vTreeRY;'
+  ].join('\n');
+
+  const PINE_FRAG_MAIN = [
+    '#include <map_fragment>',
+    '{',
+    '  vec3 nW = normalize(vWNrm);',
+    '  float lumS = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));',
+    /* «снег на лапе»: светлое и смотрит вверх */
+    '  float snowMask = smoothstep(0.15, 0.55, nW.y) * smoothstep(0.20, 0.50, lumS);',
+    '  float clearW = 0.0;',
+    '  for (int ci = 0; ci < CLEAR_N; ci++) {',
+    '    if (ci >= uClearCount) break;',
+    '    float cw = uSnowClear[ci].w;',
+    '    if (cw <= 0.001) continue;',
+    '    float f = 1.0 - smoothstep(0.3 * CLEAR_R, CLEAR_R, distance(vWorldPosP, uSnowClear[ci].xyz));',
+    '    clearW = max(clearW, cw * f);',
+    '  }',
+    /* сбитый снег: −40 % яркости в холодный затенённый тон (никакой зелени) */
+    '  diffuseColor.rgb = mix(diffuseColor.rgb, vec3(lumS) * vec3(0.54, 0.60, 0.72), clearW * snowMask);',
+    /* радиальная AO: глубже у ствола и снизу лап, кончики открыты луне */
+    '  float rOut = smoothstep(0.10, 0.90, vTreeRY.x);',
+    '  float under = smoothstep(-0.60, 0.35, nW.y);',
+    '  float ao = mix(0.50, 1.0, rOut) * mix(0.72, 1.0, under);',
+    '  ao = mix(ao, 1.0, 0.25 * vTreeRY.y);',
+    '  diffuseColor.rgb *= mix(vec3(0.46, 0.54, 0.70), vec3(1.0), ao);',
+    '}'
+  ].join('\n');
+
   const swayTrees = [];
   const snowMats = [];
-  function snowLevelMaterial(mat) {
+  function pineMaterial(mat, bounds) {
     if (mat.__snowHook) return mat;
     mat.__snowHook = true;
     snowMats.push(mat);
-    const prev = mat.onBeforeCompile;
-    mat.onBeforeCompile = function (shader, renderer2) {
-      if (prev) prev.call(mat, shader, renderer2);
-      if (shader.vertexShader.indexOf('uBranchPos') !== -1) return;
-      mat.userData.shader = shader;
-      shader.uniforms.uBranchPos = branchUniforms.uBranchPos;
-      shader.uniforms.uBranchDir = branchUniforms.uBranchDir;
-      shader.uniforms.uSnowClear = branchUniforms.uSnowClear;
-      shader.uniforms.uBranchCount = branchUniforms.uBranchCount;
-      shader.uniforms.uClearCount = branchUniforms.uClearCount;
-
-      shader.vertexShader = 'uniform vec4 uBranchPos[8];\nuniform vec4 uBranchDir[8];\nuniform vec4 uSnowClear[10];\nuniform int uBranchCount;\nuniform int uClearCount;\nvarying vec3 vWorldPosP;\nvarying float vNrmY;\nvarying vec3 vWNrm;\n' + shader.vertexShader;
-      shader.vertexShader = shader.vertexShader.replace(
-        '#include <begin_vertex>',
-        [
-          '#include <begin_vertex>',
-          '#ifdef USE_INSTANCING',
-          '  vec4 wpB = modelMatrix * instanceMatrix * vec4(transformed, 1.0);',
-          '#else',
-          '  vec4 wpB = modelMatrix * vec4(transformed, 1.0);',
-          '#endif',
-          '  vec3 bDispW = vec3(0.0);',
-          '  float radW = smoothstep(0.22, 1.0, length(position.xz));',
-          '  float bestW = 0.0;',
-          '  vec3 bestDir = vec3(0.0, 1.0, 0.0);',
-          '  for (int bi = 0; bi < 8; bi++) {',
-          '    if (bi >= uBranchCount) break;',
-          '    float ampB = uBranchPos[bi].w;',
-          '    if (ampB <= 0.0001) continue;',
-          '    vec4 bd = uBranchDir[bi];',
-          '    float fall = 1.0 - smoothstep(bd.w * 0.4, bd.w, distance(wpB.xyz, uBranchPos[bi].xyz));',
-          '    if (fall <= 0.0) continue;',
-          '    float wgt = fall * radW * ampB;',
-          '    if (wgt > bestW) { bestW = wgt; bestDir = normalize(bd.xyz); }',
-          '  }',
-          '  if (bestW > 0.0) {',
-          '    float capped = clamp(bestW * 0.22, -0.22, 0.22);',
-          '    bDispW = capped * normalize(vec3(bestDir.x, 0.55, bestDir.z));',
-          '  }',
-          '#ifdef USE_INSTANCING',
-          '  transformed += transpose(mat3(instanceMatrix)) * bDispW / max(dot(instanceMatrix[0].xyz, instanceMatrix[0].xyz), 1e-4);',
-          '#endif',
-          '#ifdef USE_INSTANCING',
-          '  vWorldPosP = (modelMatrix * instanceMatrix * vec4(transformed, 1.0)).xyz;',
-          '#else',
-          '  vWorldPosP = (modelMatrix * vec4(transformed, 1.0)).xyz;',
-          '#endif',
-          '  vNrmY = normal.y;',
-          '#ifdef USE_INSTANCING',
-          '  vWNrm = normalize(mat3(modelMatrix) * mat3(instanceMatrix) * normal);',
-          '#else',
-          '  vWNrm = normalize(mat3(modelMatrix) * normal);',
-          '#endif'
-        ].join('\n')
-      );
-
-      shader.fragmentShader = 'uniform vec4 uSnowClear[10];\nuniform int uClearCount;\nvarying vec3 vWorldPosP;\nvarying float vNrmY;\nvarying vec3 vWNrm;\n' + shader.fragmentShader;
-      shader.fragmentShader = shader.fragmentShader.replace(
-        '#include <map_fragment>',
-        [
-          '#include <map_fragment>',
-          '  float lumS = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));',
-          '  float snowMask = smoothstep(0.2, 0.6, vWNrm.y) * smoothstep(0.25, 0.6, lumS);',
-          '  float clearW = 0.0;',
-          '  float clearD = 1e9;',
-          '  for (int ci = 0; ci < 10; ci++) {',
-          '    if (ci >= uClearCount) break;',
-          '    float cw = uSnowClear[ci].w;',
-          '    if (cw <= 0.001) continue;',
-          '    float ddc = distance(vWorldPosP, uSnowClear[ci].xyz);',
-          '    float f = 1.0 - smoothstep(0.35, 1.1, ddc);',
-          '    if (cw * f > clearW) { clearW = cw * f; clearD = ddc; }',
-          '  }',
-          '  float damp = clamp(clearW, 0.0, 1.0) * snowMask * 0.35;',
-          '  diffuseColor.rgb *= (1.0 - damp);'
-        ].join('\n')
-      );
+    const treeU = {
+      uTreeAxis: { value: new THREE.Vector2(bounds.cx, bounds.cz) },
+      uTreeMaxR: { value: bounds.maxR },
+      uTreeMinY: { value: bounds.minY },
+      uTreeMaxY: { value: bounds.maxY }
     };
-    mat.customProgramCacheKey = function () { return 'branchSpringV1'; };
+    mat.userData.treeU = treeU;
+    mat.onBeforeCompile = function (shader) {
+      mat.userData.shader = shader;
+      Object.assign(shader.uniforms, branchUniforms, treeU);
+      shader.vertexShader = PINE_VERT_PARS + '\n' + shader.vertexShader.replace('#include <begin_vertex>', PINE_VERT_MAIN);
+      shader.fragmentShader = PINE_FRAG_PARS + '\n' + shader.fragmentShader.replace('#include <map_fragment>', PINE_FRAG_MAIN);
+    };
+    mat.customProgramCacheKey = function () { return 'pineSpringV2'; };
+    mat.needsUpdate = true;
     return mat;
+  }
+
+  /* геометрия прототипа один раз на модель: узел GLB запекается в вершины,
+     габариты кроны меряются по надземной половине (пивот модели в середине
+     высоты, нижняя половина утоплена в рельеф размещением ниже) */
+  const pineCache = new WeakMap();
+  function bakedPine(proto) {
+    let c = pineCache.get(proto);
+    if (c) return c;
+    proto.updateWorldMatrix(true, true);
+    const parts = [];
+    const full = new THREE.Box3();
+    proto.traverse(function (o) {
+      if (!o.isMesh || !o.geometry) return;
+      const g = o.geometry.clone();
+      g.applyMatrix4(o.matrixWorld);
+      g.computeBoundingBox();
+      full.union(g.boundingBox);
+      parts.push({ geo: g, src: o });
+    });
+    const cx = (full.min.x + full.max.x) * 0.5, cz = (full.min.z + full.max.z) * 0.5;
+    const cutY = (full.min.y + full.max.y) * 0.5;
+    const vis = new THREE.Box3();
+    const v = new THREE.Vector3();
+    parts.forEach(function (p) {
+      const pos = p.geo.attributes.position;
+      for (let i = 0; i < pos.count; i++) {
+        v.fromBufferAttribute(pos, i);
+        if (v.y >= cutY) vis.expandByPoint(v);
+      }
+    });
+    const maxR = Math.max(vis.max.x - cx, cx - vis.min.x, vis.max.z - cz, cz - vis.min.z);
+    c = {
+      parts: parts,
+      bounds: { cx: cx, cz: cz, minY: cutY, maxY: vis.max.y, maxR: Math.max(maxR, 1e-3), sizeY: full.max.y - full.min.y }
+    };
+    pineCache.set(proto, c);
+    return c;
   }
 
   function instanceTrees(proto, spots, heightBase, tintMul, shadowMul) {
     if (!spots || !spots.length) return;             /* пустой список — не создаём InstancedMesh */
-    proto.updateWorldMatrix(true, true);
-    const parts = [];
-    proto.traverse(function (o) {
-      if (!o.isMesh || !o.geometry) return;
-      const g = o.geometry.clone();
-      let mat = o.material;
-      if (tintMul && tintMul !== 1) {
-        mat = o.material.clone();
-        if (mat.color) mat.color.multiplyScalar(tintMul);
-        mat.needsUpdate = true;
-      }
-      mat = snowLevelMaterial(mat);
-      parts.push({ geo: g, mat: mat, local: o.matrixWorld.clone() });
-    });
-    const b = boxOf(proto);
-    const s = heightBase / Math.max(0.0001, b.size.y);
+    const baked = bakedPine(proto);
+    const bd = baked.bounds;
+    const s = heightBase / Math.max(0.0001, bd.sizeY);
     const root = new THREE.Group();
-    root.position.set(0, 0, 0);
 
-    spots.forEach(function (sp) {
-      parts.forEach(function (p) {
-        if (!p.inst) {
-          p.inst = new THREE.InstancedMesh(p.geo, p.mat, spots.length);
-          p.inst.frustumCulled = false;
-          p.inst.castShadow = true;
-          p.inst.receiveShadow = false;
-          root.add(p.inst);
-          models.instances++;
-        }
-      });
+    const insts = baked.parts.map(function (p) {
+      let mat = p.src.material;
+      if (tintMul && tintMul !== 1) {
+        mat = mat.clone();
+        if (mat.color) mat.color.multiplyScalar(tintMul);
+      }
+      mat = pineMaterial(mat, bd);
+      const inst = new THREE.InstancedMesh(p.geo, mat, spots.length);
+      inst.frustumCulled = false;
+      inst.castShadow = true;
+      inst.receiveShadow = false;                    /* без self-shadow acne на лапах */
+      root.add(inst);
+      models.instances++;
+      return inst;
     });
 
-    const mtx = new THREE.Matrix4();
     const place = new THREE.Matrix4();
     const q = new THREE.Quaternion();
     const eul = new THREE.Euler();
+    const tp = new THREE.Vector3(), ts = new THREE.Vector3(), ax = new THREE.Vector3();
     spots.forEach(function (sp, i) {
       const sc = s * sp.s;
+      const baseY = terrainHeight(sp.x, sp.z) - 0.35;
       eul.set(0, sp.r, 0);
       q.setFromEuler(eul);
-      place.compose(
-        new THREE.Vector3(sp.x, terrainHeight(sp.x, sp.z) - 0.35, sp.z),
-        q,
-        new THREE.Vector3(sc, sc, sc)
-      );
-      parts.forEach(function (p) {
-        mtx.multiplyMatrices(place, p.local);
-        p.inst.setMatrixAt(i, mtx);
-      });
-      const treeH = heightBase * sp.s;
+      place.compose(tp.set(sp.x, baseY, sp.z), q, ts.set(sc, sc, sc));
+      insts.forEach(function (inst) { inst.setMatrixAt(i, place); });
+      ax.set(bd.cx * sc, 0, bd.cz * sc).applyQuaternion(q);
       swayTrees.push({
-        parts: parts.map(function (p) { return { inst: p.inst, local: p.local, base: place.clone() }; }),
-        pos: new THREE.Vector3(sp.x, terrainHeight(sp.x, sp.z) - 0.35, sp.z),
-        h: treeH, r: Math.max(1.2, treeH * 0.26),
-        snowCool: 0,
-        idx: i, cool: 0
+        ax: sp.x + ax.x, az: sp.z + ax.z,            /* ось ствола в мире */
+        y0: baseY + bd.minY * sc, y1: baseY + bd.maxY * sc,
+        R: bd.maxR * sc, h: heightBase * sp.s,
+        shedCool: 0
       });
-      contactShadow(sp.x, sp.z, (shadowMul || 5.4) * sp.s, 0.6, 3.2);
+      contactShadow(sp.x, sp.z, (shadowMul || 5.4) * sp.s, 0.42, 3.0);
     });
-    parts.forEach(function (p) { p.inst.instanceMatrix.needsUpdate = true; });
+    insts.forEach(function (inst) { inst.instanceMatrix.needsUpdate = true; });
     scene.add(root);
     models.trees += spots.length;
   }
@@ -914,184 +1061,209 @@ function init() {
     return out;
   }
 
-  loader.load('assets/models/snow-pine-a.glb?v=3', function (gltf) {
-    models.loaded++;
-    dimMaterials(gltf.scene, 0x8797ab, { roughness: 0.88, env: 0.25 });
-    instanceTrees(gltf.scene, farRow(101, 9), 11.5, 0.5);            /* дальний силуэтный ряд */
-    instanceTrees(gltf.scene, midGroup(102, 3, -1, -38, -54), 12.0); /* у подножия горы */
-    instanceTrees(gltf.scene, midGroup(103, 5, 1, -28, -52), 11.0);  /* правый средний план */
-    instanceTrees(gltf.scene, baseRow(104, 4), 9.5, 0.55);           /* подножие гор, центр-право */
-    instanceTrees(gltf.scene, cliffRow(105, 5), 10.0, 0.5);          /* у основания утёса */
-    instanceTrees(gltf.scene, cliffFootRow(110, 2), 9.8, 0.5);       /* правое подножие */
-    instanceTrees(gltf.scene, frameRow(106, -1, 2), 13.5, 0.9);      /* ели-рамки слева */
-    instanceTrees(gltf.scene, frameRow(107, 1, 2), 13.5, 0.9);       /* ели-рамки справа */
-    instanceTrees(gltf.scene, valleyRow(108, 3), 10.0, 0.55);        /* дымка у подножия */
-    instanceTrees(gltf.scene, rightEdge(109, 1), 11.0, 0.35);        /* правая кромка */
-    renderer.shadowMap.needsUpdate = true;
-    if (STILL) renderOnce();
-  }, undefined, function (err) { models.failed.push('snow-pine-a'); if (err) console.error('pine-a', err); });
+  /* ---------- загрузка: все GLB → карта теней → плавное появление canvas ---------- */
 
-  loader.load('assets/models/snow-pine-b.glb?v=3', function (gltf) {
-    models.loaded++;
-    dimMaterials(gltf.scene, 0x7f8fa4, { roughness: 0.88, env: 0.25 });
-    instanceTrees(gltf.scene, farRow(201, 9), 10.5, 0.45);
-    instanceTrees(gltf.scene, midGroup(202, 3, -1, -36, -52), 10.5);
-    instanceTrees(gltf.scene, midGroup(203, 5, 1, -26, -50), 9.5);
-    instanceTrees(gltf.scene, baseRow(204, 4), 8.5, 0.5);
-    instanceTrees(gltf.scene, cliffRow(205, 5), 9.0, 0.45);
-    instanceTrees(gltf.scene, cliffFootRow(210, 2), 9.0, 0.45);
-    instanceTrees(gltf.scene, frameRow(206, -1, 2), 12.0, 0.85);
-    instanceTrees(gltf.scene, frameRow(207, 1, 2), 12.0, 0.85);
-    instanceTrees(gltf.scene, valleyRow(208, 3), 9.5, 0.5);
-    instanceTrees(gltf.scene, rightEdge(209, 1), 10.0, 0.3);
-    renderer.shadowMap.needsUpdate = true;
-    if (STILL) renderOnce();
-  }, undefined, function (err) { models.failed.push('snow-pine-b'); if (err) console.error('pine-b', err); });
-
-  /* ---------- заснеженная скала под собором ---------- */
-
-  loader.load('assets/models/cathedral-cliff.glb?v=3', function (gltf) {
-    models.loaded++;
-    dimMaterials(gltf.scene, 0xffffff, { roughness: 0.9, env: 0.25 });
-    const root = gltf.scene;
-    const b = boxOf(root);
-    const CLIFF_H = 16;
-    const sc = CLIFF_H / Math.max(0.0001, b.size.y);
-    root.scale.setScalar(sc);
-    root.scale.x *= 1.12; root.scale.z *= 1.12;   /* узкая полка строго под собором */
-    const b2 = boxOf(root);
-    root.position.y = CLIFF_TOP_Y - b2.box.max.y;   /* вершина ровно под фундамент */
-    const holder = new THREE.Group();
-    holder.add(root);
-    holder.position.set(CLIFF_X, 0, CLIFF_Z);
-    holder.rotation.y = 0.22;
-    root.traverse(function (o) {
-      if (!o.isMesh) return;
-      const mm = Array.isArray(o.material) ? o.material : [o.material];
-      mm.forEach(function (m) { if (m && m.color) m.color.multiplyScalar(2.3); });
+  function loadGLB(name, url, onLoad) {
+    return new Promise(function (resolve) {
+      loader.load(url, function (gltf) {
+        try {
+          onLoad(gltf);
+          models.loaded++;
+        } catch (e) {
+          models.failed.push(name);
+          console.error(name, e);
+        }
+        renderer.shadowMap.needsUpdate = true;
+        resolve();
+      }, undefined, function (err) {
+        models.failed.push(name);
+        console.error(name, err);
+        resolve();
+      });
     });
-    scene.add(holder);
-    models.cliffTop = Math.round(CLIFF_TOP_Y * 100) / 100;
-    contactShadow(CLIFF_X, CLIFF_Z, 21, 0.55, 2.4);
-    renderer.shadowMap.needsUpdate = true;
-    if (STILL) renderOnce();
-  }, undefined, function () { models.failed.push('cathedral-cliff'); });
+  }
 
-  /* ---------- собор на вершине скалы ---------- */
+  /* скала и хребет за ней: холодный сланцево-снежный тон; бурые пятна текстуры
+     уходят, остаётся только её яркость (рельеф, трещины, снег на уступах) */
+  const CLIFF_TINT = 0x8fa4bf;
+  const CLIFF_GAIN = 4.6;
+  const RIDGE_GAIN = 3.4;      /* хребет остаётся тёмным, как раньше (×1.35 к исходнику) */
+  function slateCliff(m, gain) {
+    if (!m || !m.color) return;
+    const g = gain || CLIFF_GAIN;
+    m.color.set(CLIFF_TINT);
+    m.roughness = 0.90;
+    m.onBeforeCompile = function (shader) {
+      shader.fragmentShader = shader.fragmentShader.replace('#include <map_fragment>', [
+        '#ifdef USE_MAP',
+        '  vec4 sampledDiffuseColor = texture2D( map, vMapUv );',
+        '  float texL = dot( sampledDiffuseColor.rgb, vec3( 0.2126, 0.7152, 0.0722 ) );',
+        '  diffuseColor.rgb *= vec3( texL * ' + g.toFixed(3) + ' );',
+        '#endif'
+      ].join('\n')).replace('#include <opaque_fragment>', [
+        /* тёплый отсвет окон на сланце читается как бурая грязь: яркость та же, тон холодный */
+        'outgoingLight = mix( outgoingLight, vec3( dot( outgoingLight, vec3( 0.2126, 0.7152, 0.0722 ) ) ) * vec3( 0.86, 0.95, 1.12 ), 0.75 );',
+        '#include <opaque_fragment>'
+      ].join('\n'));
+    };
+    m.customProgramCacheKey = function () { return 'slateCliffV2:' + g; };
+    m.needsUpdate = true;
+  }
 
-  loader.load('assets/models/gothic-cathedral.glb?v=3', function (gltf) {
-    models.loaded++;
-    dimMaterials(gltf.scene, 0x93a6bc, { keepNormals: true, roughness: 0.88, env: 0.25 });
-    const root = gltf.scene;
-    const b = boxOf(root);
-    const sc = CATH_H / Math.max(0.0001, b.size.y);
-    root.scale.setScalar(sc);
-    const b2 = boxOf(root);
-    root.position.y -= b2.box.min.y + 0.8;   /* фундамент слегка утоплен в скалу */
+  const modelLoads = [
+    loadGLB('snow-pine-a', 'assets/models/snow-pine-a.glb?v=3', function (gltf) {
+      dimMaterials(gltf.scene, 0x8797ab, { roughness: 0.88, env: 0.25 });
+      instanceTrees(gltf.scene, farRow(101, 9), 11.5, 0.5);            /* дальний силуэтный ряд */
+      instanceTrees(gltf.scene, midGroup(102, 3, -1, -38, -54), 12.0); /* у подножия горы */
+      instanceTrees(gltf.scene, midGroup(103, 5, 1, -28, -52), 11.0);  /* правый средний план */
+      instanceTrees(gltf.scene, baseRow(104, 4), 9.5, 0.55);           /* подножие гор, центр-право */
+      instanceTrees(gltf.scene, cliffRow(105, 5), 10.0, 0.5);          /* у основания утёса */
+      instanceTrees(gltf.scene, cliffFootRow(110, 2), 9.8, 0.5);       /* правое подножие */
+      instanceTrees(gltf.scene, frameRow(106, -1, 2), 13.5, 0.9);      /* ели-рамки слева */
+      instanceTrees(gltf.scene, frameRow(107, 1, 2), 13.5, 0.9);       /* ели-рамки справа */
+      instanceTrees(gltf.scene, valleyRow(108, 3), 10.0, 0.55);        /* дымка у подножия */
+      instanceTrees(gltf.scene, rightEdge(109, 1), 11.0, 0.35);        /* правая кромка */
+    }),
 
-    const holder = new THREE.Group();
-    holder.add(root);
-    holder.position.set(CLIFF_X, CLIFF_TOP_Y, CLIFF_Z);
-    holder.rotation.y = 0.30;
+    loadGLB('snow-pine-b', 'assets/models/snow-pine-b.glb?v=3', function (gltf) {
+      dimMaterials(gltf.scene, 0x7f8fa4, { roughness: 0.88, env: 0.25 });
+      instanceTrees(gltf.scene, farRow(201, 9), 10.5, 0.45);
+      instanceTrees(gltf.scene, midGroup(202, 3, -1, -36, -52), 10.5);
+      instanceTrees(gltf.scene, midGroup(203, 5, 1, -26, -50), 9.5);
+      instanceTrees(gltf.scene, baseRow(204, 4), 8.5, 0.5);
+      instanceTrees(gltf.scene, cliffRow(205, 5), 9.0, 0.45);
+      instanceTrees(gltf.scene, cliffFootRow(210, 2), 9.0, 0.45);
+      instanceTrees(gltf.scene, frameRow(206, -1, 2), 12.0, 0.85);
+      instanceTrees(gltf.scene, frameRow(207, 1, 2), 12.0, 0.85);
+      instanceTrees(gltf.scene, valleyRow(208, 3), 9.5, 0.5);
+      instanceTrees(gltf.scene, rightEdge(209, 1), 10.0, 0.3);
+    }),
 
-    /* собор светлее общего приглушения: детали фасада должны читаться в дымке */
-    root.traverse(function (o) {
-      if (!o.isMesh) return;
-      const mm = Array.isArray(o.material) ? o.material : [o.material];
-      mm.forEach(function (m) { if (m && m.color) m.color.multiplyScalar(2.9); });
-    });
+    /* ---------- заснеженная скала под собором ---------- */
+    loadGLB('cathedral-cliff', 'assets/models/cathedral-cliff.glb?v=3', function (gltf) {
+      dimMaterials(gltf.scene, 0xffffff, { roughness: 0.9, env: 0.25 });
+      const root = gltf.scene;
+      const b = boxOf(root);
+      const CLIFF_H = 16;
+      const sc = CLIFF_H / Math.max(0.0001, b.size.y);
+      root.scale.setScalar(sc);
+      root.scale.x *= 1.12; root.scale.z *= 1.12;   /* узкая полка строго под собором */
+      const b2 = boxOf(root);
+      root.position.y = CLIFF_TOP_Y - b2.box.max.y;   /* вершина ровно под фундамент */
+      const holder = new THREE.Group();
+      holder.add(root);
+      holder.position.set(CLIFF_X, 0, CLIFF_Z);
+      holder.rotation.y = 0.22;
+      root.traverse(function (o) {
+        if (!o.isMesh) return;
+        const mm = Array.isArray(o.material) ? o.material : [o.material];
+        mm.forEach(function (m) { slateCliff(m, CLIFF_GAIN); });
+      });
+      scene.add(holder);
+      models.cliffTop = Math.round(CLIFF_TOP_Y * 100) / 100;
+      contactShadow(CLIFF_X, CLIFF_Z, 21, 0.4, 2.4);
+    }),
 
-    /* тёплый свет только в окнах: мягкая подсветка фасада, без шара над крышей */
-    const warmLight = new THREE.PointLight(0xff9d3b, 30, 20, 2);
-    warmLight.position.set(0, CATH_H * 0.30, 3.4);
-    holder.add(warmLight);
+    /* ---------- собор на вершине скалы ---------- */
+    loadGLB('gothic-cathedral', 'assets/models/gothic-cathedral.glb?v=3', function (gltf) {
+      dimMaterials(gltf.scene, 0x93a6bc, { keepNormals: true, roughness: 0.88, env: 0.25 });
+      const root = gltf.scene;
+      const b = boxOf(root);
+      const sc = CATH_H / Math.max(0.0001, b.size.y);
+      root.scale.setScalar(sc);
+      const b2 = boxOf(root);
+      root.position.y -= b2.box.min.y + 0.8;   /* фундамент слегка утоплен в скалу */
 
-    scene.add(holder);
-    const cb = new THREE.Box3().setFromObject(holder);
-    models.cathTopY = Math.round(cb.max.y * 100) / 100;
-    models.cathMinY = Math.round(cb.min.y * 100) / 100;
+      const holder = new THREE.Group();
+      holder.add(root);
+      holder.position.set(CLIFF_X, CLIFF_TOP_Y, CLIFF_Z);
+      holder.rotation.y = 0.30;
 
-    /* мягкий отсвет окон на снегу перед фасадом */
-    const spillPos = new THREE.Vector3(CLIFF_X, 0, CLIFF_Z).add(
-      new THREE.Vector3(0, 0, 6.5).applyAxisAngle(new THREE.Vector3(0, 1, 0), 0.30)
-    );
-    const spill = new THREE.Mesh(new THREE.PlaneGeometry(18, 12), new THREE.MeshBasicMaterial({
-      map: radialTex(128, [[0, 'rgba(255, 160, 70, 0.5)'], [0.45, 'rgba(255, 130, 40, 0.16)'], [1, 'rgba(255, 120, 30, 0)']]),
-      transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, opacity: 0.55, fog: false
-    }));
-    spill.rotation.x = -Math.PI / 2;
-    spill.position.set(spillPos.x, terrainHeight(spillPos.x, spillPos.z) + 0.09, spillPos.z);
-    scene.add(spill);
-    renderer.shadowMap.needsUpdate = true;
-    if (STILL) renderOnce();
-  }, undefined, function () { models.failed.push('gothic-cathedral'); });
+      /* собор светлее общего приглушения и меньше тонет в тумане: фасад и тёплые окна читаются */
+      root.traverse(function (o) {
+        if (!o.isMesh) return;
+        const mm = Array.isArray(o.material) ? o.material : [o.material];
+        mm.forEach(function (m) {
+          if (!m) return;
+          if (m.color) m.color.multiplyScalar(2.9);
+          m.defines = Object.assign({}, m.defines, { FOG_MUL: '0.70' });
+          m.needsUpdate = true;
+        });
+      });
 
-  /* ---------- горный хребет на горизонте ---------- */
+      /* тёплый свет только в окнах: мягкая подсветка фасада, без шара над крышей */
+      const warmLight = new THREE.PointLight(0xff9d3b, 30, 20, 2);
+      warmLight.position.set(0, CATH_H * 0.30, 3.4);
+      holder.add(warmLight);
 
-  loader.load('assets/models/mountain-range.glb?v=3', function (gltf) {
-    models.loaded++;
-    dimMaterials(gltf.scene, 0xffffff, { roughness: 0.9, env: 0.25 });
-    const proto = gltf.scene;
-    /* один раз осветляем общий материал: клоны делят его на всех */
-    proto.traverse(function (o) {
-      if (!o.isMesh) return;
-      const mats = Array.isArray(o.material) ? o.material : [o.material];
-      mats.forEach(function (m) { if (m && m.color) m.color.multiplyScalar(3.2); });
-    });
-    const b = boxOf(proto);
-    const s = 22 / Math.max(0.0001, b.size.y);
-    const spots = [
-      { x: -64, z: -92, mul: 1.15, r: 0.18 },
-      { x: -21, z: -92, mul: 1.3, r: -0.1 },
-      { x: 21, z: -92, mul: 1.25, r: 0.22 },
-      { x: 64, z: -92, mul: 1.1, r: 0.4 }
-    ];
-    spots.forEach(function (sp) {
-      const inst = proto.clone(true);
-      inst.scale.setScalar(s * sp.mul);
-      inst.scale.x *= 1.8;                     /* широкий хребет во всю ширину */
-      inst.rotation.y = sp.r;
-      inst.position.set(sp.x, 0, sp.z);
-      const bb = new THREE.Box3().setFromObject(inst);
-      inst.position.y = -7.5 - bb.min.y;       /* ниже на 4.5: только силуэт в дымке */
-      scene.add(inst);
-    });
-    models.mountains = spots.length;
-    renderer.shadowMap.needsUpdate = true;
-    if (STILL) renderOnce();
-  }, undefined, function () { models.failed.push('mountain-range'); });
+      scene.add(holder);
+      const cb = new THREE.Box3().setFromObject(holder);
+      models.cathTopY = Math.round(cb.max.y * 100) / 100;
+      models.cathMinY = Math.round(cb.min.y * 100) / 100;
 
+      /* мягкий отсвет окон на снегу перед фасадом */
+      const spillPos = new THREE.Vector3(CLIFF_X, 0, CLIFF_Z).add(
+        new THREE.Vector3(0, 0, 6.5).applyAxisAngle(new THREE.Vector3(0, 1, 0), 0.30)
+      );
+      const spill = new THREE.Mesh(new THREE.PlaneGeometry(18, 12), new THREE.MeshBasicMaterial({
+        map: radialTex(128, [[0, 'rgba(255, 160, 70, 0.5)'], [0.45, 'rgba(255, 130, 40, 0.16)'], [1, 'rgba(255, 120, 30, 0)']]),
+        transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, opacity: 0.55, fog: false
+      }));
+      spill.rotation.x = -Math.PI / 2;
+      spill.position.set(spillPos.x, terrainHeight(spillPos.x, spillPos.z) + 0.09, spillPos.z);
+      scene.add(spill);
+    }),
 
+    /* ---------- горный хребет на горизонте ---------- */
+    loadGLB('mountain-range', 'assets/models/mountain-range.glb?v=3', function (gltf) {
+      dimMaterials(gltf.scene, 0xffffff, { roughness: 0.9, env: 0.25 });
+      const proto = gltf.scene;
+      /* один раз осветляем общий материал: клоны делят его на всех */
+      proto.traverse(function (o) {
+        if (!o.isMesh) return;
+        const mats = Array.isArray(o.material) ? o.material : [o.material];
+        mats.forEach(function (m) { if (m && m.color) m.color.multiplyScalar(3.2); });
+      });
+      const b = boxOf(proto);
+      const s = 22 / Math.max(0.0001, b.size.y);
+      const spots = [
+        { x: -64, z: -92, mul: 1.15, r: 0.18 },
+        { x: -21, z: -92, mul: 1.3, r: -0.1 },
+        { x: 21, z: -92, mul: 1.25, r: 0.22 },
+        { x: 64, z: -92, mul: 1.1, r: 0.4 }
+      ];
+      spots.forEach(function (sp) {
+        const inst = proto.clone(true);
+        inst.scale.setScalar(s * sp.mul);
+        inst.scale.x *= 1.8;                     /* широкий хребет во всю ширину */
+        inst.rotation.y = sp.r;
+        inst.position.set(sp.x, 0, sp.z);
+        const bb = new THREE.Box3().setFromObject(inst);
+        inst.position.y = -7.5 - bb.min.y;       /* ниже на 4.5: только силуэт в дымке */
+        scene.add(inst);
+      });
+      models.mountains = spots.length;
+    }),
 
-
-  /* ---------- тёмный хребет сразу за утёсом ---------- */
-
-  loader.load('assets/models/ridge.glb?v=5', function (gltf) {
-    models.loaded++;
-    dimMaterials(gltf.scene, 0xffffff, { keepNormals: true, roughness: 0.92, env: 0.2 });
-    const root = gltf.scene;
-    const b = boxOf(root);
-    const s = 26 / Math.max(0.0001, b.size.y);
-    root.scale.setScalar(s);
-    root.traverse(function (o) {
-      if (!o.isMesh) return;
-      const mm = Array.isArray(o.material) ? o.material : [o.material];
-      mm.forEach(function (m) { if (m && m.color) m.color.multiplyScalar(1.35); });
-    });
-    const holder = new THREE.Group();
-    holder.add(root);
-    holder.scale.set(4.6, 0.9, 1.6);
-    holder.position.set(-14, -3.2, -63);
-    scene.add(holder);
-    renderer.shadowMap.needsUpdate = true;
-    if (STILL) renderOnce();
-  }, undefined, function () { models.failed.push('ridge'); });
-
-  /* тени пересобираются один раз после полной загрузки всех GLB и матриц инстансов */
-  setTimeout(function () {
-    renderer.shadowMap.needsUpdate = true;
-    if (STILL) renderOnce();
-  }, 1500);
+    /* ---------- тёмный хребет сразу за утёсом ---------- */
+    loadGLB('ridge', 'assets/models/ridge.glb?v=5', function (gltf) {
+      dimMaterials(gltf.scene, 0xffffff, { keepNormals: true, roughness: 0.92, env: 0.2 });
+      const root = gltf.scene;
+      const b = boxOf(root);
+      const s = 26 / Math.max(0.0001, b.size.y);
+      root.scale.setScalar(s);
+      root.traverse(function (o) {
+        if (!o.isMesh) return;
+        const mm = Array.isArray(o.material) ? o.material : [o.material];
+        mm.forEach(function (m) { slateCliff(m, RIDGE_GAIN); });   /* без бурых пятен за левой елью */
+      });
+      const holder = new THREE.Group();
+      holder.add(root);
+      holder.scale.set(4.6, 0.9, 1.6);
+      holder.position.set(-14, -3.2, -63);
+      scene.add(holder);
+    })
+  ];
 
   /* ---------------- снежная пыль из-под курсора ---------------- */
 
@@ -1127,32 +1299,49 @@ function init() {
     }
   }
 
-  /* ---------------- комки снега, импульсы веток и зоны очистки ---------------- */
+  /* ---------------- осыпание снега, импульсы веток и зоны сбитого снега ---------------- */
 
-  const SHED = 600;
+  const SHED = 1400;
+  const SHED_SETTLE = 0.35;                     /* с: тает, коснувшись сугроба */
   const shedPos = new Float32Array(SHED * 3);
   const shedVel = new Float32Array(SHED * 3);
-  const shedLife = new Float32Array(SHED);
-  let shedCur = 0, shedAlive = 0;
+  const shedLife = new Float32Array(SHED);      /* > 0 летит, < 0 лёг и тает, 0 свободен */
+  const shedDrag = new Float32Array(SHED);
+  const shedSeed = new Float32Array(SHED);
+  const shedSize = new Float32Array(SHED);
+  const shedAlpha = new Float32Array(SHED);    /* непрозрачность по типу: пыль / хлопья / комья */
+  const shedFade = new Float32Array(SHED);
+  let shedCur = 0, shedAlive = 0, shedDirty = false;
   for (let i = 0; i < SHED; i++) shedPos[i * 3 + 1] = -999;
 
   const shedGeo = new THREE.BufferGeometry();
-  shedGeo.setAttribute('position', new THREE.BufferAttribute(shedPos, 3));
-  const shedSize = new THREE.BufferAttribute(new Float32Array(SHED).fill(0.22), 1);
-  shedGeo.setAttribute('aSize', shedSize);
+  shedGeo.setAttribute('position', new THREE.BufferAttribute(shedPos, 3).setUsage(THREE.DynamicDrawUsage));
+  shedGeo.setAttribute('aSize', new THREE.BufferAttribute(shedSize, 1).setUsage(THREE.DynamicDrawUsage));
+  shedGeo.setAttribute('aFade', new THREE.BufferAttribute(shedFade, 1).setUsage(THREE.DynamicDrawUsage));
   const shedMat = new THREE.ShaderMaterial({
+    uniforms: { uPx: { value: 800 } },          /* пикселей на метр на дистанции 1 м (см. resize) */
     vertexShader: [
       'attribute float aSize;',
-      'void main(){ vec4 mv = modelViewMatrix * vec4(position, 1.0);',
-      '  gl_PointSize = aSize * 700.0 / max(1.0, -mv.z); gl_Position = projectionMatrix * mv; }'
+      'attribute float aFade;',
+      'uniform float uPx;',
+      'varying float vA;',
+      'void main(){',
+      '  vec4 mv = modelViewMatrix * vec4(position, 1.0);',
+      '  float d = max(0.5, -mv.z);',
+      '  gl_PointSize = max(1.5, aSize * uPx / d);',
+      '  vA = aFade * (1.0 - 0.7 * smoothstep(25.0, 90.0, d));',
+      '  gl_Position = projectionMatrix * mv;',
+      '}'
     ].join('\n'),
     fragmentShader: [
+      'varying float vA;',
       'void main(){',
       '  vec2 uv = gl_PointCoord - 0.5;',
-      '  float r = length(uv);',
-      '  if (r > 0.5) discard;',
-      '  float a = smoothstep(0.5, 0.12, r);',
-      '  gl_FragColor = vec4(0.918, 0.957, 1.0, a * 0.95);',
+      /* мягкий гауссов комок, а не диск */
+      '  float a = exp(-dot(uv, uv) * 14.0) * vA;',
+      /* освещён луной сверху, снизу холоднее; яркость как у снега на лапах */
+      '  float lit = mix(0.80, 1.0, smoothstep(0.35, -0.25, uv.y));',
+      '  gl_FragColor = vec4(vec3(0.74, 0.80, 0.90) * lit, a);',
       '}'
     ].join('\n'),
     transparent: true, depthWrite: false
@@ -1163,101 +1352,208 @@ function init() {
   scene.add(shedPts);
 
   const branchSlots = [];
-  for (let i = 0; i < BRANCH_N; i++) branchSlots.push({ age: 99, strength: 0, x: 0, y: 0, z: 0, dx: 0, dy: 1, dz: 0 });
+  for (let i = 0; i < BRANCH_N; i++) branchSlots.push({ age: 99, strength: 0, wx: 0, wy: -999, wz: 0, dx: 0, dy: 1, dz: 0 });
   const clearSlots = [];
-  for (let i = 0; i < CLEAR_N; i++) clearSlots.push({ age: 99, x: 0, y: 0, z: 0 });
-  let branchIdx = 0, clearIdx = 0;
+  for (let i = 0; i < CLEAR_N; i++) clearSlots.push({ age: 99, wx: 0, wy: -999, wz: 0 });
+  let lastImpulse = -1;
 
+  function smooth01(t) { t = Math.min(1, Math.max(0, t)); return t * t * (3 - 2 * t); }
+  function branchEnv(sB) { return sB.age >= BRANCH_LIFE ? 0 : sB.strength * Math.exp(-3.8 * sB.age); }
+  /* вес затемнения в шейдере: 0.15 с нарастание, держится до 2.5 с, возврат 3.5 с */
+  function clearWeight(age) {
+    if (age >= CLEAR_HOLD + CLEAR_BACK) return 0;
+    if (age < CLEAR_ON) return smooth01(age / CLEAR_ON);
+    if (age < CLEAR_HOLD) return 1;
+    return 1 - smooth01((age - CLEAR_HOLD) / CLEAR_BACK);
+  }
+  /* «снега ещё нет» для решения об осыпании: без фазы нарастания */
+  function snowMissing(age) {
+    if (age >= CLEAR_HOLD + CLEAR_BACK) return 0;
+    if (age < CLEAR_HOLD) return 1;
+    return 1 - smooth01((age - CLEAR_HOLD) / CLEAR_BACK);
+  }
+
+  const _bDir = new THREE.Vector3();
   function pushBranch(hit, dir, strength) {
-    const sB = branchSlots[branchIdx]; branchIdx = (branchIdx + 1) % BRANCH_N;
+    /* занимаем самый затухший слот: живые пружины не обрываются на полувзмахе */
+    let k = 0, low = Infinity;
+    for (let i = 0; i < BRANCH_N; i++) {
+      const e = branchEnv(branchSlots[i]);
+      if (e < low) { low = e; k = i; }
+    }
+    const sB = branchSlots[k];
     sB.age = 0; sB.strength = strength;
-    sB.x = hit.x; sB.y = hit.y; sB.z = hit.z;
     sB.wx = hit.x; sB.wy = hit.y; sB.wz = hit.z;
-    sB.dx = dir.x; sB.dy = dir.y + 0.35; sB.dz = dir.z;
-    const sC = clearSlots[clearIdx]; clearIdx = (clearIdx + 1) % CLEAR_N;
-    sC.age = 0; sC.x = hit.x; sC.y = hit.y; sC.z = hit.z;
+    _bDir.set(dir.x, dir.y * 0.6 + 0.35, dir.z).normalize();   /* вдоль взмаха + лёгкий подъём */
+    sB.dx = _bDir.x; sB.dy = _bDir.y; sB.dz = _bDir.z;
+  }
+
+  function pushClear(hit) {
+    let k = 0;
+    for (let i = 1; i < CLEAR_N; i++) if (clearSlots[i].age > clearSlots[k].age) k = i;
+    const c = clearSlots[k];
+    c.age = 0; c.wx = hit.x; c.wy = hit.y; c.wz = hit.z;
   }
 
   function clearAt(x, y, z) {
     let m = 0;
     for (let i = 0; i < CLEAR_N; i++) {
       const c = clearSlots[i];
-      if (c.age > 6.4) continue;
-      const d = Math.hypot(x - c.x, y - c.y, z - c.z);
-      const f = 1 - Math.min(1, d / 2.0);
-      const cwNow = c.age < 0.18 ? c.age / 0.18 : (c.age < 2.68 ? 1.0 : Math.max(0, 1 - (c.age - 2.68) / 3.0));
-      m = Math.max(m, cwNow * f);
+      const w = snowMissing(c.age);
+      if (w <= 0) continue;
+      const d = Math.hypot(x - c.wx, y - c.wy, z - c.wz);
+      m = Math.max(m, w * (1 - smooth01((d - 0.3 * CLEAR_R) / (0.7 * CLEAR_R))));
     }
     return m;
   }
 
   function updateSway(dt) {
+    let branchUsed = 0, clearUsed = 0;
     for (let i = 0; i < BRANCH_N; i++) {
       const sB = branchSlots[i];
-      if (sB.age > 2.5) { uBranchPosArr[i].w = 0; continue; }
+      if (sB.age >= BRANCH_LIFE) { uBranchPosArr[i].w = 0; uBranchDirArr[i].w = 0; continue; }
       sB.age += dt;
-      const amp = sB.strength * Math.exp(-4.5 * sB.age) * Math.cos(14.0 * sB.age);
-      uBranchPosArr[i].set(sB.x, sB.y, sB.z, amp);
-      uBranchDirArr[i].set(sB.dx, sB.dy, sB.dz, 1.8);
+      /* 40 мс атаки — без щелчка в первом кадре; дальше затухающая пружина в обе стороны */
+      const env = branchEnv(sB) * Math.min(1, sB.age / 0.04);
+      const amp = env * Math.cos(14.0 * sB.age);
+      uBranchPosArr[i].set(sB.wx, sB.wy, sB.wz, amp);
+      uBranchDirArr[i].set(sB.dx, sB.dy, sB.dz, env);
+      branchUsed = i + 1;
     }
-    let clearUsed = 0, branchUsed = 0;
     for (let i = 0; i < CLEAR_N; i++) {
       const c = clearSlots[i];
-      if (c.age > 6.4) { uSnowClearArr[i].w = 0; continue; }
+      if (c.age >= CLEAR_HOLD + CLEAR_BACK) { uSnowClearArr[i].w = 0; continue; }
       c.age += dt;
-      const cwRegrow = c.age < 0.18 ? c.age / 0.18 : (c.age < 3.18 ? 1.0 : Math.max(0, 1 - (c.age - 3.18) / 3.0));
-      uSnowClearArr[i].set(c.x, c.y, c.z, cwRegrow);
-      clearUsed = Math.max(clearUsed, i + 1);
+      uSnowClearArr[i].set(c.wx, c.wy, c.wz, clearWeight(c.age));
+      clearUsed = i + 1;
     }
-    for (let i = 0; i < BRANCH_N; i++) {
-      if (branchSlots[i].age <= 2.5) branchUsed = Math.max(branchUsed, i + 1);
-    }
-    branchUniforms.uClearCount.value = clearUsed;
+    for (let k = 0; k < swayTrees.length; k++) if (swayTrees[k].shedCool > 0) swayTrees[k].shedCool -= dt;
     branchUniforms.uBranchCount.value = branchUsed;
+    branchUniforms.uClearCount.value = clearUsed;
   }
 
-  function spawnShed(hit, dir) {
+  function spawnShed(hit, dir, tree, strength) {
     const n = 35 + Math.floor(Math.random() * 11);
+    let ox = hit.x - tree.ax, oz = hit.z - tree.az;       /* наружу от ствола */
+    const ol = Math.hypot(ox, oz) || 1;
+    ox /= ol; oz /= ol;
+    const kick = 0.3 + 0.3 * strength;
     for (let k = 0; k < n; k++) {
       const i = shedCur; shedCur = (shedCur + 1) % SHED;
-      const ang = Math.random() * Math.PI * 2;
-      const rr = Math.sqrt(Math.random()) * 0.9;
-      shedPos[i * 3] = hit.x + Math.cos(ang) * rr * 0.6;
-      shedPos[i * 3 + 1] = hit.y + (Math.random() - 0.35) * 0.5;
-      shedPos[i * 3 + 2] = hit.z + Math.sin(ang) * rr * 0.6;
-      shedVel[i * 3] = dir.x * 0.9 + (Math.random() - 0.5) * 0.5;
-      shedVel[i * 3 + 1] = -(1.0 + Math.random() * 1.4);
-      shedVel[i * 3 + 2] = dir.z * 0.9 + (Math.random() - 0.5) * 0.5;
-      shedLife[i] = 3.2;
-      shedSize.setX(i, 0.18 + Math.random() * 0.2);
+      const i3 = i * 3;
+      const kind = Math.random();
+      let size, drag, vy, alpha;
+      if (kind < 0.62) {         /* пыль */
+        size = 0.05 + Math.random() * 0.06; drag = 1.7 + Math.random() * 0.8; vy = Math.random() * 0.6; alpha = 0.5 + Math.random() * 0.2;
+      } else if (kind < 0.9) {   /* хлопья */
+        size = 0.09 + Math.random() * 0.07; drag = 0.9 + Math.random() * 0.5; vy = -Math.random() * 0.5; alpha = 0.75;
+      } else {                   /* комья */
+        size = 0.15 + Math.random() * 0.10; drag = 0.22 + Math.random() * 0.2; vy = -0.4 - Math.random() * 0.8; alpha = 0.9;
+      }
+      const u = Math.random() * 2 - 1, ph = Math.random() * Math.PI * 2;
+      const rr = Math.cbrt(Math.random()) * 0.35, sx = Math.sqrt(1 - u * u);
+      shedPos[i3] = hit.x + sx * Math.cos(ph) * rr + ox * 0.08;
+      shedPos[i3 + 1] = hit.y + u * rr * 0.6;
+      shedPos[i3 + 2] = hit.z + sx * Math.sin(ph) * rr + oz * 0.08;
+      shedVel[i3] = dir.x * kick + ox * 0.35 + (Math.random() - 0.5) * 0.5;
+      shedVel[i3 + 1] = vy;
+      shedVel[i3 + 2] = dir.z * kick + oz * 0.35 + (Math.random() - 0.5) * 0.5;
+      shedLife[i] = 7.0;
+      shedDrag[i] = drag;
+      shedSeed[i] = Math.random() * 100;
+      shedSize[i] = size;
+      shedAlpha[i] = alpha;
+      shedFade[i] = 0;
     }
-    shedGeo.attributes.position.needsUpdate = true;
-    shedSize.needsUpdate = true;
+    shedDirty = true;
   }
 
   function updateShed(dt) {
+    if (!shedAlive && !shedDirty) return;
     let alive = 0;
+    const wind = pointer.x * 0.2;
     for (let i = 0; i < SHED; i++) {
-      if (shedLife[i] <= 0) continue;
-      shedLife[i] -= dt;
+      const L = shedLife[i];
+      if (L === 0) continue;
       const i3 = i * 3;
-      shedVel[i3 + 1] -= 5.8 * dt;
-      shedPos[i3] += (shedVel[i3] + Math.sin(shedLife[i] * 5.0 + i) * 0.12) * dt;
+      if (L < 0) {                               /* лёг на снег и тает */
+        const nl = L + dt;
+        if (nl >= 0) { shedLife[i] = 0; shedFade[i] = 0; shedPos[i3 + 1] = -999; continue; }
+        shedLife[i] = nl;
+        shedFade[i] = shedAlpha[i] * (-nl / SHED_SETTLE);
+        alive++;
+        continue;
+      }
+      shedLife[i] = L - dt;
+      const k = shedDrag[i], sd = shedSeed[i], age = 7.0 - shedLife[i];
+      /* гравитация g = -5.8 и линейное сопротивление воздуха; мягкий снос */
+      shedVel[i3 + 1] += (-5.8 - k * shedVel[i3 + 1]) * dt;
+      const driftX = wind + Math.sin(age * 2.3 + sd) * 0.22 * k;
+      const driftZ = Math.cos(age * 1.9 + sd * 1.7) * 0.16 * k;
+      const relax = Math.min(1, k * 0.9 * dt);
+      shedVel[i3] += (driftX - shedVel[i3]) * relax;
+      shedVel[i3 + 2] += (driftZ - shedVel[i3 + 2]) * relax;
+      shedPos[i3] += shedVel[i3] * dt;
       shedPos[i3 + 1] += shedVel[i3 + 1] * dt;
-      shedPos[i3 + 2] += (shedVel[i3 + 2] + Math.cos(shedLife[i] * 4.0 + i) * 0.12) * dt;
-      const ground = terrainHeight(shedPos[i3], shedPos[i3 + 2]) + 0.04;
-      if (shedPos[i3 + 1] <= ground || shedLife[i] <= 0) {
-        shedPos[i3 + 1] = -999;
-        shedLife[i] = 0;
-      } else alive++;
+      shedPos[i3 + 2] += shedVel[i3 + 2] * dt;
+      shedFade[i] = Math.min(shedAlpha[i], shedFade[i] + dt / 0.06);
+      const ground = terrainHeight(shedPos[i3], shedPos[i3 + 2]) + 0.03;
+      if (shedPos[i3 + 1] <= ground) {
+        shedPos[i3 + 1] = ground;
+        shedLife[i] = -SHED_SETTLE;
+      } else if (shedLife[i] <= 0) {
+        shedLife[i] = -SHED_SETTLE;
+      }
+      alive++;
     }
     shedAlive = alive;
+    shedDirty = false;
     shedGeo.attributes.position.needsUpdate = true;
+    shedGeo.attributes.aSize.needsUpdate = true;
+    shedGeo.attributes.aFade.needsUpdate = true;
   }
 
   const _rayO = new THREE.Vector3(), _rayD = new THREE.Vector3(), _rayV = new THREE.Vector3();
   const _swipe = new THREE.Vector3(), _hitP = new THREE.Vector3();
   const _camRight = new THREE.Vector3(), _camUp = new THREE.Vector3();
+
+  function insideCrown(t, px, pz, oy, dx, dy, dz, s) {
+    const y = oy + dy * s;
+    if (y < t.y0 || y > t.y1) return false;
+    const rc = t.R * 0.92 * Math.min(1, (t.y1 - y) / ((t.y1 - t.y0) * 0.95));
+    const rx = px + dx * s, rz = pz + dz * s;
+    return rx * rx + rz * rz <= rc * rc;
+  }
+
+  /* луч → первая точка на поверхности кроны (конус по реальным габаритам ели) */
+  function hitTree(t, o, d) {
+    const px = o.x - t.ax, pz = o.z - t.az;
+    const a = d.x * d.x + d.z * d.z;
+    if (a < 1e-9) return -1;
+    const b = px * d.x + pz * d.z;
+    const c = px * px + pz * pz - t.R * t.R;
+    const disc = b * b - a * c;
+    if (disc <= 0) return -1;
+    const sq = Math.sqrt(disc);
+    let t0 = (-b - sq) / a;
+    const t1 = (-b + sq) / a;
+    if (t1 <= 0) return -1;
+    if (t0 < 0) t0 = 0;
+    const N = 24;
+    let prev = t0, found = -1;
+    for (let k = 0; k <= N; k++) {
+      const s = t0 + (t1 - t0) * k / N;
+      if (insideCrown(t, px, pz, o.y, d.x, d.y, d.z, s)) { found = s; break; }
+      prev = s;
+    }
+    if (found < 0) return -1;
+    let lo = prev, hi = found;
+    for (let k = 0; k < 6; k++) {
+      const m = (lo + hi) * 0.5;
+      if (insideCrown(t, px, pz, o.y, d.x, d.y, d.z, m)) hi = m; else lo = m;
+    }
+    return hi;
+  }
 
   function touchPines(nx, ny, dx, dy, power) {
     if (!swayTrees.length) return 0;
@@ -1265,42 +1561,38 @@ function init() {
     _rayV.set(nx, ny, 0.5).unproject(camera);
     _rayD.copy(_rayV).sub(_rayO).normalize();
 
+    let bestT = Infinity, bestTree = null;
+    for (let k = 0; k < swayTrees.length; k++) {
+      const th = hitTree(swayTrees[k], _rayO, _rayD);
+      if (th >= 0 && th < bestT) { bestT = th; bestTree = swayTrees[k]; }
+    }
+    if (!bestTree) return 0;
+    _hitP.copy(_rayO).addScaledVector(_rayD, bestT);
+
+    /* шаг ~0.65 м вдоль пути курсора: рядом с живым импульсом новый не ставим */
+    for (let i = 0; i < BRANCH_N; i++) {
+      const sB = branchSlots[i];
+      if (sB.age > 0.5) continue;
+      if (Math.hypot(_hitP.x - sB.wx, _hitP.y - sB.wy, _hitP.z - sB.wz) < 0.65) return 2;
+    }
+    const now = performance.now() * 0.001;
+    if (now - lastImpulse < 0.03 && (power || 1) <= 1) return 2;   /* не чаще ~33 импульсов/с */
+    lastImpulse = now;
+
     _camRight.setFromMatrixColumn(camera.matrixWorld, 0);
     _camUp.setFromMatrixColumn(camera.matrixWorld, 1);
     _swipe.copy(_camRight).multiplyScalar(dx).addScaledVector(_camUp, dy);
-    if (_swipe.lengthSq() < 1e-8) _swipe.set(0, 0.2, 0);
+    if (_swipe.lengthSq() < 1e-10) _swipe.set(0, 1, 0);
     _swipe.normalize();
 
     const strength = Math.min(1.6, Math.max(0.7, Math.hypot(dx, dy) * 150) * (power || 1));
-    let bestT = Infinity, bestTree = null, bestX = 0, bestY = 0, bestZ = 0;
-    for (let k = 0; k < swayTrees.length; k++) {
-      const t = swayTrees[k];
-      const cy = t.pos.y + t.h * 0.55;
-      _rayV.set(t.pos.x, cy, t.pos.z).sub(_rayO);
-      const tt = Math.max(0, _rayV.dot(_rayD));
-      const px = _rayO.x + _rayD.x * tt;
-      const py = _rayO.y + _rayD.y * tt;
-      const pz = _rayO.z + _rayD.z * tt;
-      const d = Math.hypot(px - t.pos.x, py - cy, pz - t.pos.z);
-      const hitR = t.r * 1.25 + 0.7;
-      if (d > hitR) continue;
-      if (tt < bestT) { bestT = tt; bestTree = t; bestX = px; bestY = py; bestZ = pz; }
-    }
-    if (!bestTree) return 0;
-    _hitP.set(bestX, bestY, bestZ);
-    let fresh = false;
-    for (let i = 0; i < BRANCH_N; i++) {
-      const sB = branchSlots[i];
-      if (sB.age > 0.3) continue;
-      if (Math.hypot(bestX - (sB.wx || 0), bestY - (sB.wy || 0), bestZ - (sB.wz || 0)) < 0.65) { fresh = true; break; }
-    }
-    if (bestTree.snowCool > 0) fresh = true;
-    if (!fresh && clearAt(bestX, bestY, bestZ) < 0.35) {
-      spawnShed(_hitP, _swipe);
-      pushBranch(_hitP, _swipe, strength);
-      bestTree.snowCool = 0.35;
-    } else {
-      pushBranch(_hitP, _swipe, strength * 0.45);
+    pushBranch(_hitP, _swipe, strength);
+
+    /* осыпание — только там, где на лапе ещё лежит снег */
+    if (bestTree.shedCool <= 0 && clearAt(_hitP.x, _hitP.y, _hitP.z) < 0.2) {
+      spawnShed(_hitP, _swipe, bestTree, strength);
+      pushClear(_hitP);
+      bestTree.shedCool = 0.1;
     }
     return 1;
   }
@@ -1452,6 +1744,8 @@ function init() {
     camera.aspect = W / H;
     camera.fov = W < 700 ? 58 : 46;
     camera.updateProjectionMatrix();
+    /* размер хлопьев осыпания в метрах → пиксели буфера */
+    shedMat.uniforms.uPx.value = (H * renderer.getPixelRatio()) / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2));
     renderer.render(scene, camera);   /* без мигания передних елей при ресайзе */
   }
 
@@ -1466,7 +1760,7 @@ function init() {
 
   let raf = 0, lastTs = 0, fps = 0, fpsAcc = 0, fpsFrames = 0;
   let logicMs = 0;
-  const t0 = performance.now();
+  let camFrozen = false;   /* только debug: стабильный кадр для сравнения снимков */
 
   function stepSim(dt) {
     if (!simOK) return;
@@ -1486,10 +1780,12 @@ function init() {
   function stepLogic(dt) {
     const tA = performance.now();
 
-    const tx = CAM_BASE.x + pointer.x * PARALLAX_X;
-    const ty = CAM_BASE.y + pointer.y * PARALLAX_Y;
-    camera.position.x += (tx - camera.position.x) * 0.05;
-    camera.position.y += (ty - camera.position.y) * 0.05;
+    if (!camFrozen) {
+      const tx = CAM_BASE.x + pointer.x * PARALLAX_X;
+      const ty = CAM_BASE.y + pointer.y * PARALLAX_Y;
+      camera.position.x += (tx - camera.position.x) * 0.05;
+      camera.position.y += (ty - camera.position.y) * 0.05;
+    }
     camera.quaternion.copy(CAM_QUAT);
 
     stepSim(dt);
@@ -1566,18 +1862,46 @@ function init() {
 
   resize();
 
-  if (reduceMotion || STILL) renderOnce();
-  else raf = requestAnimationFrame(frame);
+  /* сцена показывается только целиком: модели + шейдеры + карта теней, затем
+     canvas проявляется (opacity 0 → 1 за 0.7 с, .hero-canvas.is-ready) */
+  let revealed = false;
+  function startLoop() {
+    if (reduceMotion || STILL) { renderOnce(); return; }
+    if (!raf && !document.hidden) { lastTs = 0; raf = requestAnimationFrame(frame); }
+  }
+  function reveal() {
+    if (revealed) return;
+    revealed = true;
+    renderer.shadowMap.needsUpdate = true;
+    renderOnce();
+    requestAnimationFrame(function () {
+      canvas.classList.add('is-ready');
+      models.readyMs = Math.round(performance.now());
+      startLoop();
+    });
+  }
+  Promise.all(modelLoads).then(function () {
+    /* асинхронная компиляция только при KHR_parallel_shader_compile, иначе обычная */
+    if (renderer.compileAsync && renderer.extensions.has('KHR_parallel_shader_compile')) {
+      renderer.compileAsync(scene, camera).then(reveal, reveal);
+    } else {
+      renderer.compile(scene, camera);
+      reveal();
+    }
+  });
+  setTimeout(reveal, 15000);   /* зависшая сеть: не держим сцену скрытой бесконечно */
 
   document.addEventListener('visibilitychange', function () {
     if (document.hidden) { if (raf) { cancelAnimationFrame(raf); raf = 0; } }
-    else if (!reduceMotion && !STILL && !raf) { lastTs = 0; raf = requestAnimationFrame(frame); }
+    else if (revealed) startLoop();
   });
 
   /* ---------------- debug ---------------- */
 
   if (DEBUG) {
+    const r2 = function (v) { return Math.round(v * 100) / 100; };
     window.__snowHero = {
+      ready: function () { return revealed && canvas.classList.contains('is-ready'); },
       stats: function () {
         return {
           mode: 'three:' + THREE.REVISION,
@@ -1588,14 +1912,16 @@ function init() {
           calls: renderer.info.render.calls,
           triangles: renderer.info.render.triangles,
           cathTop: models.cathTopY || null,
-          cathMin: models.cathMinY || null,
           cliffTop: models.cliffTop || null,
           mountains: models.mountains || 0,
           trees: models.trees,
           treeInst: models.instances,
           models: models.loaded,
           failed: models.failed,
-          cam: [Math.round(camera.position.x * 1000) / 1000, Math.round(camera.position.y * 1000) / 1000]
+          readyMs: models.readyMs || null,
+          shed: shedAlive,
+          shadowType: renderer.shadowMap.type,
+          cam: [r2(camera.position.x), r2(camera.position.y)]
         };
       },
       /* след в world-координатах: ставит капсулу напрямую, без мыши */
@@ -1616,80 +1942,101 @@ function init() {
         renderOnce();
         return 'ok';
       },
-      /* клик в экранных координатах → капсула (для проверки аналитики) */
-      drawAt: function (px, py) {
-        const rect = canvas.getBoundingClientRect();
-        const nx = ((px - rect.left) / rect.width) * 2 - 1;
-        const ny = -((py - rect.top) / rect.height) * 2 + 1;
-        const uv = projectToSnow(nx, ny);
-        if (!uv) return 'miss';
-        if (!inStampZone(uv.u, uv.v)) return 'outside';
-        segA.set(uv.u - 0.004, uv.v);
-        segB.set(uv.u + 0.004, uv.v);
-        hasSegment = true;
-        stepSim(0.016);
-        renderOnce();
-        return [Math.round(cursorPt.x * 100) / 100, Math.round(cursorPt.y * 100) / 100, Math.round(cursorPt.z * 100) / 100];
-      },
       setPointer: function (x, y) { pointer.x = x; pointer.y = y; return [x, y]; },
-      /* touch a pine at a screen point (checks sway + shed) */
-      sway: function (px, py) {
-        const rect = canvas.getBoundingClientRect();
-        const nx = ((px - rect.left) / rect.width) * 2 - 1;
-        const ny = -((py - rect.top) / rect.height) * 2 + 1;
-        const n = touchPines(nx, ny, 0.03, -0.02, 2.4);
-        updateSway(0.016); updateShed(0.016);
-        renderOnce();
-        return n;
-      },
-      /* advance physics without RAF (still mode) */
-      advance: function (sec) {
+      freezeCamera: function (on) { camFrozen = !!on; camera.position.copy(CAM_BASE); camera.updateMatrixWorld(); return camFrozen; },
+      /* продвинуть физику без RAF (детерминированные кадры для проверки) */
+      advance: function (sec, noRender) {
         let left = sec || 0.2;
         while (left > 0.0001) {
-          const step = Math.min(0.016, left);
+          const step = Math.min(1 / 60, left);
           stepLogic(step);
           left -= step;
         }
-        renderOnce();
-        return { shed: shedAlive, branches: branchSlots.filter(function (b) { return b.age <= 2.5; }).length };
+        if (!noRender) renderOnce();
+        return { shed: shedAlive, branches: branchSlots.filter(function (b) { return b.age < BRANCH_LIFE; }).length };
       },
-      shedCount: function () { return shedAlive; },
       branchInfo: function () {
         return {
-          active: branchSlots.filter(function (b) { return b.age <= 2.5; }).length,
-          clear: clearSlots.filter(function (c) { return c.age <= 4.5; }).length,
-          amp: uBranchPosArr.map(function (v) { return Math.round(v.w * 1000) / 1000; })
+          active: branchSlots.filter(function (b) { return b.age < BRANCH_LIFE; }).length,
+          clear: clearSlots.filter(function (c) { return c.age < CLEAR_HOLD + CLEAR_BACK; }).length,
+          shed: shedAlive,
+          amp: uBranchPosArr.map(function (v) { return Math.round(v.w * 1000) / 1000; }),
+          hits: branchSlots.filter(function (b) { return b.age < BRANCH_LIFE; }).map(function (b) { return [r2(b.wx), r2(b.wy), r2(b.wz)]; })
         };
       },
-      treeInfo: function () {
-        return swayTrees.filter(function (t) { return t.pos.x > 8; }).slice(0, 4).map(function (t) {
-          return { x: Math.round(t.pos.x * 10) / 10, y: Math.round(t.pos.y * 10) / 10, z: Math.round(t.pos.z * 10) / 10, h: Math.round(t.h * 10) / 10, r: Math.round(t.r * 10) / 10 };
+      /* экранные координаты крон: центр видимой кроны и полуширина в px */
+      treeScreen: function () {
+        const out = [];
+        const v = new THREE.Vector3(), e = new THREE.Vector3();
+        swayTrees.forEach(function (t, i) {
+          const yc = t.y0 + (t.y1 - t.y0) * 0.35;
+          v.set(t.ax, yc, t.az).project(camera);
+          e.set(t.ax + t.R * 0.6, yc, t.az).project(camera);
+          if (v.z > 1) return;
+          out.push({ i: i, x: Math.round((v.x * 0.5 + 0.5) * window.innerWidth), y: Math.round((-v.y * 0.5 + 0.5) * window.innerHeight),
+                     r: Math.round(Math.abs(e.x - v.x) * 0.5 * window.innerWidth), R: r2(t.R), H: r2(t.y1 - t.y0) });
         });
+        return out;
+      },
+      pineBounds: function () {
+        const seen = {};
+        return snowMats.map(function (mm) {
+          const u = mm.userData.treeU;
+          return { maxR: +u.uTreeMaxR.value.toFixed(3), minY: +u.uTreeMinY.value.toFixed(3), maxY: +u.uTreeMaxY.value.toFixed(3) };
+        }).filter(function (b) { const k = b.maxR + '/' + b.maxY; if (seen[k]) return false; seen[k] = 1; return true; });
       },
       uProbe: function () {
         const sh = snowMats[0] && snowMats[0].userData.shader;
         return {
           hasShader: !!sh,
-          hasU: sh ? !!sh.uniforms.uBranchPos : false,
-          hasInject: sh ? sh.vertexShader.indexOf('uBranchPos') : -1,
-          frg: sh ? sh.fragmentShader.indexOf('uSnowClear') : -1,
-          val: sh && sh.uniforms.uBranchPos ? sh.uniforms.uBranchPos.value[0].toArray() : null
+          vert: sh ? sh.vertexShader.indexOf('uBranchPos') !== -1 : false,
+          frag: sh ? sh.fragmentShader.indexOf('uSnowClear') !== -1 : false,
+          maxR: sh ? sh.uniforms.uTreeMaxR.value : null
         };
       },
       pulse: function (x, y, z, sx, sy, sz) {
         pushBranch(new THREE.Vector3(x, y, z), new THREE.Vector3(sx || 0, sy || 0.4, sz || 0).normalize(), 1.0);
         return 'ok';
       },
-      /* экранная проекция мировой точки — для проверки кадрирования (debug) */
+      /* экранная проекция мировой точки — для проверки кадрирования */
       project: function (x, y, z) {
         const v = new THREE.Vector3(x, y, z).project(camera);
         return [Math.round((v.x * 0.5 + 0.5) * window.innerWidth),
                 Math.round((-v.y * 0.5 + 0.5) * window.innerHeight)];
       },
-      advance: function (n) {
-        for (let i = 0; i < n; i++) stepLogic(0.016);
-        renderOnce();
-        return true;
+      /* покрытие теневой камеры: где лежат ели и собор в её координатах */
+      lightSpace: function () {
+        const cam = moonLight.shadow.camera;
+        moonLight.updateMatrixWorld(); moonLight.target.updateMatrixWorld();
+        cam.position.setFromMatrixPosition(moonLight.matrixWorld);
+        cam.lookAt(moonLight.target.getWorldPosition(new THREE.Vector3()));
+        cam.updateMatrixWorld();
+        const inv = cam.matrixWorldInverse;
+        const pts = [];
+        swayTrees.forEach(function (t) { pts.push([t.ax, t.y1, t.az], [t.ax, t.y0, t.az]); });
+        const v = new THREE.Vector3();
+        let mnx = 1e9, mxx = -1e9, mny = 1e9, mxy = -1e9, out = 0;
+        pts.forEach(function (p) {
+          v.set(p[0], p[1], p[2]).applyMatrix4(inv);
+          mnx = Math.min(mnx, v.x); mxx = Math.max(mxx, v.x); mny = Math.min(mny, v.y); mxy = Math.max(mxy, v.y);
+          if (v.x < cam.left || v.x > cam.right || v.y < cam.bottom || v.y > cam.top) out++;
+        });
+        return { x: [r2(mnx), r2(mxx)], y: [r2(mny), r2(mxy)], outside: out, of: pts.length };
+      },
+      /* все 12 исходных GLB: HTTP + полный разбор (Draco, WebP) */
+      verifyModels: function () {
+        const names = ['cathedral-cliff', 'gothic-cathedral', 'gothic-lantern', 'mountain-range', 'ridge', 'snow-fence',
+                       'snow-pine-a', 'snow-pine-b', 'snow-rocks', 'tower', 'tree-a', 'tree-b'];
+        return Promise.all(names.map(function (n) {
+          const url = 'assets/models/' + n + '.glb';
+          return fetch(url, { method: 'HEAD' }).then(function (r) {
+            return loader.loadAsync(url).then(function (g) {
+              let verts = 0;
+              g.scene.traverse(function (o) { if (o.isMesh) verts += o.geometry.attributes.position.count; });
+              return { name: n, http: r.status, ok: true, verts: verts };
+            }, function (e) { return { name: n, http: r.status, ok: false, err: String(e) }; });
+          });
+        }));
       },
       renderNow: function () { renderOnce(); return 'ok'; },
       simProbe: function (u, v) {
