@@ -691,7 +691,7 @@ function init() {
           '    if (wgt > bestW) { bestW = wgt; bestDir = normalize(bd.xyz); }',
           '  }',
           '  if (bestW > 0.0) {',
-          '    float capped = clamp(min(bestW, 1.0) * 0.24, -0.24, 0.24);',
+          '    float capped = clamp(bestW * 0.22, -0.22, 0.22);',
           '    bDispW = capped * normalize(vec3(bestDir.x, 0.55, bestDir.z));',
           '  }',
           '#ifdef USE_INSTANCING',
@@ -728,7 +728,7 @@ function init() {
           '    float f = 1.0 - smoothstep(0.35, 1.1, ddc);',
           '    if (cw * f > clearW) { clearW = cw * f; clearD = ddc; }',
           '  }',
-          '  float damp = clamp(clearW, 0.0, 1.0) * snowMask * 0.38;',
+          '  float damp = clamp(clearW, 0.0, 1.0) * snowMask * 0.35;',
           '  diffuseColor.rgb *= (1.0 - damp);'
         ].join('\n')
       );
@@ -1138,12 +1138,26 @@ function init() {
 
   const shedGeo = new THREE.BufferGeometry();
   shedGeo.setAttribute('position', new THREE.BufferAttribute(shedPos, 3));
-  const shedMat = new THREE.PointsMaterial({
-    size: 0.28,
-    map: radialTex(48, [[0, 'rgba(255,255,255,1)'], [0.55, 'rgba(255,255,255,0.9)'], [0.8, 'rgba(255,255,255,0.35)'], [1, 'rgba(255,255,255,0)']]),
-    color: 0xeaf4ff, transparent: true, opacity: 0.9,
-    depthWrite: false, sizeAttenuation: true, alphaTest: 0.02
+  const shedSize = new THREE.BufferAttribute(new Float32Array(SHED).fill(0.22), 1);
+  shedGeo.setAttribute('aSize', shedSize);
+  const shedMat = new THREE.ShaderMaterial({
+    vertexShader: [
+      'attribute float aSize;',
+      'void main(){ vec4 mv = modelViewMatrix * vec4(position, 1.0);',
+      '  gl_PointSize = aSize * 700.0 / max(1.0, -mv.z); gl_Position = projectionMatrix * mv; }'
+    ].join('\n'),
+    fragmentShader: [
+      'void main(){',
+      '  vec2 uv = gl_PointCoord - 0.5;',
+      '  float r = length(uv);',
+      '  if (r > 0.5) discard;',
+      '  float a = smoothstep(0.5, 0.12, r);',
+      '  gl_FragColor = vec4(0.918, 0.957, 1.0, a * 0.95);',
+      '}'
+    ].join('\n'),
+    transparent: true, depthWrite: false
   });
+
   const shedPts = new THREE.Points(shedGeo, shedMat);
   shedPts.frustumCulled = false;
   scene.add(shedPts);
@@ -1158,6 +1172,7 @@ function init() {
     const sB = branchSlots[branchIdx]; branchIdx = (branchIdx + 1) % BRANCH_N;
     sB.age = 0; sB.strength = strength;
     sB.x = hit.x; sB.y = hit.y; sB.z = hit.z;
+    sB.wx = hit.x; sB.wy = hit.y; sB.wz = hit.z;
     sB.dx = dir.x; sB.dy = dir.y + 0.35; sB.dz = dir.z;
     const sC = clearSlots[clearIdx]; clearIdx = (clearIdx + 1) % CLEAR_N;
     sC.age = 0; sC.x = hit.x; sC.y = hit.y; sC.z = hit.z;
@@ -1170,7 +1185,7 @@ function init() {
       if (c.age > 6.4) continue;
       const d = Math.hypot(x - c.x, y - c.y, z - c.z);
       const f = 1 - Math.min(1, d / 2.0);
-      const cwNow = c.age < 0.18 ? c.age / 0.18 : (c.age < 3.18 ? 1.0 : Math.max(0, 1 - (c.age - 3.18) / 3.0));
+      const cwNow = c.age < 0.18 ? c.age / 0.18 : (c.age < 2.68 ? 1.0 : Math.max(0, 1 - (c.age - 2.68) / 3.0));
       m = Math.max(m, cwNow * f);
     }
     return m;
@@ -1181,8 +1196,8 @@ function init() {
       const sB = branchSlots[i];
       if (sB.age > 2.5) { uBranchPosArr[i].w = 0; continue; }
       sB.age += dt;
-      const amp = sB.strength * Math.exp(-4.8 * sB.age) * Math.cos(15.0 * sB.age);
-      uBranchPosArr[i].set(sB.x, sB.y, sB.z, Math.max(0, amp));
+      const amp = sB.strength * Math.exp(-4.5 * sB.age) * Math.cos(14.0 * sB.age);
+      uBranchPosArr[i].set(sB.x, sB.y, sB.z, amp);
       uBranchDirArr[i].set(sB.dx, sB.dy, sB.dz, 1.8);
     }
     let clearUsed = 0, branchUsed = 0;
@@ -1214,8 +1229,10 @@ function init() {
       shedVel[i * 3 + 1] = -(1.0 + Math.random() * 1.4);
       shedVel[i * 3 + 2] = dir.z * 0.9 + (Math.random() - 0.5) * 0.5;
       shedLife[i] = 3.2;
+      shedSize.setX(i, 0.18 + Math.random() * 0.2);
     }
     shedGeo.attributes.position.needsUpdate = true;
+    shedSize.needsUpdate = true;
   }
 
   function updateShed(dt) {
@@ -1271,10 +1288,17 @@ function init() {
     }
     if (!bestTree) return 0;
     _hitP.set(bestX, bestY, bestZ);
-    if (clearAt(bestX, bestY, bestZ) < 0.35 && bestTree.snowCool <= 0) {
+    let fresh = false;
+    for (let i = 0; i < BRANCH_N; i++) {
+      const sB = branchSlots[i];
+      if (sB.age > 0.3) continue;
+      if (Math.hypot(bestX - (sB.wx || 0), bestY - (sB.wy || 0), bestZ - (sB.wz || 0)) < 0.65) { fresh = true; break; }
+    }
+    if (bestTree.snowCool > 0) fresh = true;
+    if (!fresh && clearAt(bestX, bestY, bestZ) < 0.35) {
       spawnShed(_hitP, _swipe);
       pushBranch(_hitP, _swipe, strength);
-      bestTree.snowCool = 0.45;
+      bestTree.snowCool = 0.35;
     } else {
       pushBranch(_hitP, _swipe, strength * 0.45);
     }
