@@ -147,10 +147,9 @@ function init() {
       minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter
     });
     var fxaaFrag = FXAAShader.fragmentShader;
-    fxaaFrag = fxaaFrag.replace('gl_FragColor = FxaaPixelShader(',
-      'vec4 fxaaRes = FxaaPixelShader(');
-    fxaaFrag = fxaaFrag.replace('void main() {',
-      '#include <tonemapping_pars_fragment>\n\t\tvoid main() {');
+    /* FXAAShader пишет gl_FragColor = FxaaPixelShader(...); забираем результат в переменную,
+       а ACES и sRGB применяем чанками three — по одному разу, только на экранном проходе */
+    fxaaFrag = fxaaFrag.replace('gl_FragColor = FxaaPixelShader(', 'vec4 fxaaRes = FxaaPixelShader(');
     /* после вызова FXAA применяем ACES + sRGB ровно один раз (чанки three) */
     var tail = '\n\t\t\tgl_FragColor = fxaaRes;\n\t\t\t#include <tonemapping_fragment>\n\t\t\t#include <colorspace_fragment>\n\t\t}';
     var closeIdx = fxaaFrag.lastIndexOf(');');
