@@ -151,7 +151,7 @@ function init() {
        а ACES и sRGB применяем чанками three — по одному разу, только на экранном проходе */
     fxaaFrag = fxaaFrag.replace('gl_FragColor = FxaaPixelShader(', 'vec4 fxaaRes = FxaaPixelShader(');
     /* после вызова FXAA применяем ACES + sRGB ровно один раз (чанки three) */
-    var tail = '\n\t\t\tgl_FragColor = fxaaRes;\n\t\t\t#include <tonemapping_fragment>\n\t\t\t#include <colorspace_fragment>';
+    var tail = '\n\t\t\tgl_FragColor = fxaaRes;\n\t\t\t#include <tonemapping_fragment>';
     var closeIdx = fxaaFrag.lastIndexOf(');');
     if (closeIdx > 0) {
       fxaaFrag = fxaaFrag.slice(0, closeIdx + 2) + tail + fxaaFrag.slice(closeIdx + 2);
