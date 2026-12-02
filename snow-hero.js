@@ -9,7 +9,6 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
-import { FXAAShader } from 'three/addons/shaders/FXAAShader.js';
 
 const canvas = document.getElementById('snowfield');
 if (canvas) init();
@@ -44,7 +43,7 @@ function init() {
   const renderer = new THREE.WebGLRenderer({
     canvas, antialias: !softGL, alpha: false, powerPreference: 'high-performance'
   });
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, isMobile ? 1.25 : (softGL ? 1 : 1.5)));
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, softGL ? 1 : (isMobile ? 1.15 : 1.25)));
   renderer.setClearColor(0x040a14, 1);
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 0.95;
@@ -145,44 +144,13 @@ function init() {
   const CAM_QUAT_P = _pCam.quaternion.clone();
   let portraitMix = 0, portraitTarget = 0;
 
-  /* ---------------- сглаживание: MSAA-таргет + ручной FXAA-проход ----------------
-     Композер не используем: он в r160 дважды кодирует цвет (RT -> sRGB -> проход),
-     из-за чего сцена выцветает. Здесь RT линейный, а ACES + sRGB применяются один раз
-     в финальном FXAA-шейдере — тон совпадает с прежним кадром. */
+  /* ---------------- сглаживание ----------------
+     Прямой проход в экранный буфер: нативное MSAA из контекста (antialias: true).
+     Композер и FXAA убраны — они стоили лишний полноэкранный RT и проход. */
   const maxAniso = renderer.capabilities.getMaxAnisotropy();
-  const canMSAA = renderer.capabilities.isWebGL2 && !softGL && !isMobile;
-  let aaRT = null, aaQuad = null, aaMat = null;
-  if (!isMobile) {   /* телефон рендерим напрямую: AA на 3x Retina не нужен */
-    aaRT = new THREE.WebGLRenderTarget(1, 1, {
-      type: THREE.HalfFloatType, samples: canMSAA ? 4 : 0, depthBuffer: true, stencilBuffer: false,
-      minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter
-    });
-    /* помечаем таргет как XR: three тогда применяет tone mapping и перевод в sRGB
-       прямо при рендере сцены, а FXAA работает уже с готовыми экранными цветами */
-    aaRT.isXRRenderTarget = true;
-    aaRT.texture.colorSpace = THREE.SRGBColorSpace;
-    var fxaaFrag = FXAAShader.fragmentShader;
-    /* сцена уже в sRGB после RT, FXAA лишь сглаживает края */
-    aaMat = new THREE.ShaderMaterial({
-      uniforms: Object.assign({}, FXAAShader.uniforms),
-      vertexShader: FXAAShader.vertexShader,
-      fragmentShader: fxaaFrag,
-      depthTest: false, depthWrite: false
-    });
-    aaQuad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), aaMat);
-    aaQuad.frustumCulled = false;
-    var aaScene = new THREE.Scene();
-    aaScene.add(aaQuad);
-    var aaCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
-  }
 
   function renderFrame() {
-    if (!aaRT) { renderer.render(scene, camera); return; }
-    renderer.setRenderTarget(aaRT);
     renderer.render(scene, camera);
-    renderer.setRenderTarget(null);
-    aaMat.uniforms.tDiffuse.value = aaRT.texture;
-    renderer.render(aaScene, aaCam);
   }
 
   /* низкий скользящий лунный свет: жёсткий контровой ключ сбоку-сзади */
@@ -285,8 +253,8 @@ function init() {
 
   const NEAR_Z = 7.0, FAR_Z = -74.0;
   const FIELD_W = 150;
-  const SEG_X = isMobile ? 200 : (softGL ? 240 : 400);
-  const SEG_Z = isMobile ? 200 : (softGL ? 140 : 200);
+  const SEG_X = isMobile ? 200 : (softGL ? 240 : 220);
+  const SEG_Z = isMobile ? 200 : (softGL ? 140 : 220);
   /* столбцы сгущены к центру долины (там рисует курсор): ~0.12 м у центра против
      0.63 м при равномерной сетке, к боковым склонам ~1 м. uv.x = x / FIELD_W + 0.5 */
   const GRID_A = 0.3;
@@ -535,9 +503,7 @@ function init() {
       [
         'vec3 transformed = vec3( position );',
         'vHmUv = uv;',
-        'vec2 tHm = vec2(uSimTexel);',
-        'float hDef = clamp((texture2D(uHm, uv + vec2(-tHm.x, -tHm.y)).r + texture2D(uHm, uv + vec2(tHm.x, -tHm.y)).r',
-        '                 + texture2D(uHm, uv + vec2(-tHm.x, tHm.y)).r + texture2D(uHm, uv + vec2(tHm.x, tHm.y)).r) * 0.25, -0.85, 0.85);',
+        'float hDef = clamp(texture2D( uHm, uv ).r, -0.85, 0.85);',
         'vDef = hDef;',
         'float edgeMask = smoothstep(0.05, 0.18, uv.x) * (1.0 - smoothstep(0.82, 0.95, uv.x)) * smoothstep(0.0, 0.015, uv.y) * (1.0 - smoothstep(0.82, 0.95, uv.y));',
         'transformed.y += hDef * uAmp * edgeMask;',
@@ -1176,7 +1142,7 @@ function init() {
       }
       mat = pineMaterial(mat, bd);
       const inst = new THREE.InstancedMesh(p.geo, mat, spots.length);
-      inst.frustumCulled = false;
+      inst.frustumCulled = true;   /* кроны отсекаются, если вне кадра */
       inst.castShadow = true;
       inst.receiveShadow = false;                    /* без self-shadow acne на лапах */
       root.add(inst);
@@ -1204,7 +1170,10 @@ function init() {
       });
       contactShadow(sp.x, sp.z, (shadowMul || 5.4) * sp.s, 0.42, 3.0);
     });
-    insts.forEach(function (inst) { inst.instanceMatrix.needsUpdate = true; });
+    insts.forEach(function (inst) {
+      inst.instanceMatrix.needsUpdate = true;
+      inst.computeBoundingSphere();   /* корректный радиус по всем инстансам */
+    });
     scene.add(root);
     models.trees += spots.length;
   }
@@ -1608,7 +1577,7 @@ function init() {
 
   /* ---------------- осыпание снега, импульсы веток и зоны сбитого снега ---------------- */
 
-  const SHED = 1400;
+  const SHED = 400;   /* кольцевой пул частиц: без аллокаций в рантайме */
   const SHED_SETTLE = 0.35;                     /* с: тает, коснувшись сугроба */
   const shedPos = new Float32Array(SHED * 3);
   const shedVel = new Float32Array(SHED * 3);
@@ -2390,13 +2359,8 @@ function init() {
     const rect = hero.getBoundingClientRect();
     const W = Math.max(320, Math.round(rect.width));
     const H = Math.max(280, Math.round(rect.height));
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, isMobile ? 1.25 : (softGL ? 1 : 1.5)));
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, softGL ? 1 : (isMobile ? 1.15 : 1.25)));
     renderer.setSize(W, H, false);
-    if (aaRT) {
-      const dpr = renderer.getPixelRatio();
-      aaRT.setSize(Math.round(W * dpr), Math.round(H * dpr));
-      aaMat.uniforms.resolution.value.set(1 / (W * dpr), 1 / (H * dpr));
-    }
     camera.aspect = W / H;
     const portrait = (W / H) < 1.0;
     portraitTarget = portrait ? 1 : 0;
@@ -2517,6 +2481,34 @@ function init() {
     logicMs = logicMs * 0.9 + (performance.now() - tA) * 0.1;
   }
 
+  /* диагностика: ?fps=1 показывает счётчик кадров и время кадра */
+  const FPS_HUD = (function () {
+    let on = false;
+    try { on = new URLSearchParams(location.search).get('fps') === '1'; } catch (e) { on = false; }
+    if (!on) return null;
+    const d = document.createElement('div');
+    d.id = 'fps-hud';
+    d.style.cssText = 'position:fixed;left:12px;top:calc(12px + env(safe-area-inset-top,0px));z-index:9999;' +
+      'font:500 11.5px/1.4 ui-monospace,SFMono-Regular,Menlo,monospace;letter-spacing:.02em;' +
+      'color:rgba(226,240,255,.86);background:rgba(6,10,18,.55);border:1px solid rgba(255,255,255,.12);' +
+      'border-radius:8px;padding:5px 9px;-webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px);' +
+      'pointer-events:none;white-space:nowrap';
+    d.textContent = 'FPS —';
+    document.body.appendChild(d);
+    return d;
+  })();
+  let hudAcc = 0, hudN = 0;
+  function updateFps(dt) {
+    if (!FPS_HUD) return;
+    hudAcc += dt; hudN++;
+    if (hudAcc >= 0.5) {
+      const fps = hudN / hudAcc;
+      FPS_HUD.textContent = 'FPS ' + fps.toFixed(1) + ' · ' + (1000 / fps).toFixed(1) + ' ms' +
+        (renderer.info && renderer.info.render ? ' · ' + renderer.info.render.calls + ' calls' : '');
+      hudAcc = 0; hudN = 0;
+    }
+  }
+
   function renderOnce() {
     renderFrame();
   }
@@ -2527,6 +2519,7 @@ function init() {
     lastTs = ts;
     if (dt > 0.05) dt = 0.05;
     if (dt <= 0) dt = 0.016;
+    updateFps(dt);
 
     fpsAcc += dt; fpsFrames++;
     if (fpsAcc >= 0.5) { fps = fpsFrames / fpsAcc; fpsAcc = 0; fpsFrames = 0; }
@@ -2634,6 +2627,7 @@ function init() {
       },
       freezeCamera: function (on) { camFrozen = !!on; camera.position.copy(CAM_BASE); camera.updateMatrixWorld(); return camFrozen; },
       /* продвинуть физику без RAF (детерминированные кадры для проверки) */
+      fpsHudTick: function (dt) { updateFps(dt || 0.016); return FPS_HUD ? FPS_HUD.textContent : null; },
       advance: function (sec, noRender) {
         let left = sec || 0.2;
         while (left > 0.0001) {
