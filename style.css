@@ -386,6 +386,76 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
 }
 .scroll-arrow:hover { color: rgba(226, 240, 255, .9); }
 
+/* панель сцены: тёмное стекло в правом нижнем углу, центр кадра остаётся чистым */
+.hero-pill {
+  position: absolute;
+  right: calc(24px + env(safe-area-inset-right, 0px));
+  bottom: calc(20px + env(safe-area-inset-bottom, 0px));
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 4px;
+  border-radius: 999px;
+  background: rgba(9, 15, 27, .52);
+  border: 1px solid rgba(160, 190, 230, .13);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, .35), inset 0 1px 0 rgba(255, 255, 255, .05);
+  -webkit-backdrop-filter: blur(14px) saturate(140%);
+  backdrop-filter: blur(14px) saturate(140%);
+  font-size: 12.5px;
+  line-height: 1;
+  color: var(--text-2);
+  /* появляется вместе со сценой */
+  opacity: 0;
+  transform: translateY(6px);
+  transition: opacity .6s var(--ease-out) .35s, transform .6s var(--ease-out) .35s;
+}
+.hero-canvas.is-ready ~ .hero-pill { opacity: 1; transform: none; }
+
+.pill-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 0 10px 0 9px;
+  color: var(--text-3);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.pill-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #7dd3a8;
+  box-shadow: 0 0 8px rgba(125, 211, 168, .55);
+}
+.pill-sep {
+  width: 1px;
+  height: 16px;
+  margin: 0 4px;
+  background: rgba(160, 190, 230, .16);
+}
+.pill-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 12px 0 10px;
+  border-radius: 999px;
+  color: var(--text-2);
+  white-space: nowrap;
+  transition: background .18s var(--ease-out), color .18s var(--ease-out);
+}
+.pill-btn svg { width: 14px; height: 14px; flex: none; }
+.pill-btn:hover { background: rgba(255, 255, 255, .07); color: var(--text); }
+.pill-btn:focus-visible { outline: 1px solid var(--ice-line); outline-offset: 1px; }
+.pill-btn[aria-pressed="true"] {
+  background: rgba(147, 197, 253, .14);
+  color: #e6f1ff;
+  box-shadow: inset 0 0 0 1px rgba(147, 197, 253, .28);
+}
+.hero.is-static .pill-sep,
+.hero.is-static .pill-btn { display: none; }
+
 @keyframes nudge {
   0%, 70%, 100% { transform: translateY(0); opacity: .75; }
   35% { transform: translateY(3px); opacity: 1; }
@@ -486,6 +556,24 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
   .lead { font-size: 14.5px; }
   .cta-row { gap: 10px; margin-top: 24px; flex-direction: column; align-items: stretch; }
   .btn-primary, .btn-secondary { height: 44px; font-size: 14px; width: 100%; justify-content: center; }
+
+  /* телефон: только иконки (подписи остаются для скринридеров), стрелка по центру свободна */
+  .hero-pill { right: calc(14px + env(safe-area-inset-right, 0px)); bottom: calc(18px + env(safe-area-inset-bottom, 0px)); }
+  .pill-btn { width: 36px; height: 34px; padding: 0; justify-content: center; }
+  .pill-btn svg { width: 16px; height: 16px; }
+  .pill-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+  }
+}
+
+/* планшет: бейдж прячется, чтобы панель не наезжала на стрелку */
+@media (max-width: 980px) {
+  .pill-badge, .pill-sep { display: none; }
 }
 
 @media (max-height: 640px) {
