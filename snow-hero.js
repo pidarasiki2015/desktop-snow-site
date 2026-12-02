@@ -312,13 +312,15 @@ function init() {
   /* float-таргет убирает ступеньки квантования; если драйвер не умеет — HalfFloat */
   const canFloatRT = !!(renderer.capabilities && renderer.capabilities.isWebGL2 &&
     renderer.extensions && renderer.extensions.has('EXT_color_buffer_float'));
-  const RT_TYPE = canFloatRT ? THREE.FloatType : THREE.HalfFloatType;
+  const RT_TYPE = THREE.HalfFloatType;   /* WebGL2 без OES_texture_float_linear даёт Nearest — берём half + linear */
   try {
     const opts = {
       type: RT_TYPE,
       format: THREE.RGBAFormat,
       minFilter: THREE.LinearFilter,
       magFilter: THREE.LinearFilter,
+      wrapS: THREE.ClampToEdgeWrapping,
+      wrapT: THREE.ClampToEdgeWrapping,
       depthBuffer: false,
       stencilBuffer: false
     };
@@ -484,6 +486,7 @@ function init() {
 
     shader.vertexShader = [
       'uniform sampler2D uHm;',
+      'uniform float uSimTexel;',
       'uniform float uAmp;',
       'varying vec2 vHmUv;',
       'varying float vDef;',
@@ -504,7 +507,9 @@ function init() {
       [
         'vec3 transformed = vec3( position );',
         'vHmUv = uv;',
-        'float hDef = clamp(texture2D( uHm, uv ).r, -0.85, 0.85);',
+        'vec2 tHm = vec2(uSimTexel);',
+        'float hDef = clamp((texture2D(uHm, uv + vec2(-tHm.x, -tHm.y)).r + texture2D(uHm, uv + vec2(tHm.x, -tHm.y)).r',
+        '                 + texture2D(uHm, uv + vec2(-tHm.x, tHm.y)).r + texture2D(uHm, uv + vec2(tHm.x, tHm.y)).r) * 0.25, -0.85, 0.85);',
         'vDef = hDef;',
         'float edgeMask = smoothstep(0.05, 0.18, uv.x) * (1.0 - smoothstep(0.82, 0.95, uv.x)) * smoothstep(0.0, 0.015, uv.y) * (1.0 - smoothstep(0.82, 0.95, uv.y));',
         'transformed.y += hDef * uAmp * edgeMask;',
@@ -542,7 +547,7 @@ function init() {
         '  float gz = ((hLU + 2.0 * hU + hRU) - (hLD + 2.0 * hD + hRD)) / 8.0;',
         '  float edgeMask = smoothstep(0.05, 0.18, vHmUv.x) * (1.0 - smoothstep(0.82, 0.95, vHmUv.x)) * smoothstep(0.0, 0.015, vHmUv.y) * (1.0 - smoothstep(0.82, 0.95, vHmUv.y));',
         /* dh/dx = gx / (tr * W); v растёт к дальнему краю (z убывает), отсюда знак по z */
-        '  vec3 nW = normalize(vWNrm + vec3(-gx / (tr * uFieldW), 0.0, gz / (tr * (uNear - uFar))) * 1.35 * edgeMask);',
+        '  vec3 nW = normalize(vWNrm + vec3(-gx / (tr * uFieldW), 0.0, gz / (tr * (uNear - uFar))) * 0.95 * edgeMask);',
         '  gHmC = hC * edgeMask;',
         '  gHmLap = ((hL + hR + hU + hD) * 0.25 - hC) * edgeMask;',
         '  float inGroove = smoothstep(0.01, 0.20, -gHmC);',
@@ -568,7 +573,7 @@ function init() {
     shader.fragmentShader = shader.fragmentShader.replace(
       '#include <lights_fragment_begin>',
       THREE.ShaderChunk.lights_fragment_begin.replace(DIR_SHADOW,
-        '{ float shMoon = ( directLight.visible && receiveShadow ) ? getShadow( directionalShadowMap[ i ], directionalLightShadow.shadowMapSize, directionalLightShadow.shadowBias, directionalLightShadow.shadowRadius, vDirectionalShadowCoord[ i ] ) : 1.0; directLight.color *= shMoon; gMoonVis = min(gMoonVis, shMoon); }')
+        '{ float shMoon = ( directLight.visible && receiveShadow ) ? getShadow( directionalShadowMap[ i ], directionalLightShadow.shadowMapSize, directionalLightShadow.shadowBias, directionalLightShadow.shadowRadius, vDirectionalShadowCoord[ i ] ) : 1.0; float ndlMoon = max(dot(normal, directLight.direction), 0.0); shMoon = mix(1.0, shMoon, smoothstep(0.02, 0.18, ndlMoon)); directLight.color *= shMoon; gMoonVis = min(gMoonVis, shMoon); }')
     );
 
     /* тени елей и следы курсора: насыщенный холодный синий вместо чёрных провалов */
@@ -2197,8 +2202,11 @@ function init() {
   let segCount = 0;
   const crater = { on: false, u: 0, v: 0, s: 1, age: 0, life: 0 };
   function queueSeg(ua, va, ub, vb) {
-    if (segCount >= SEG_MAX) { segBuf[SEG_MAX - 1].z = ub; segBuf[SEG_MAX - 1].w = vb; return; }
-    segBuf[segCount++].set(ua, va, ub, vb);
+    /* один отрезок-капсула за кадр: начало первого события, конец последнего —
+       никаких наложенных круглых штампов и колец на валике */
+    if (segCount === 0) segBuf[0].set(ua, va, ub, vb);
+    else { segBuf[0].z = ub; segBuf[0].w = vb; }
+    segCount = 1;
   }
 
   const rayDir = new THREE.Vector3();
