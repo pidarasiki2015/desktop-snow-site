@@ -171,8 +171,14 @@ function init() {
   moonLight.shadow.bias = -0.0003;
   moonLight.shadow.normalBias = 0.015;
   moonLight.shadow.radius = 2.5;
+  /* статичная карта теней: 6.6 млн треугольников не перерисовываются в неё каждый кадр */
+  moonLight.shadow.autoUpdate = false;
   scene.add(moonLight);
   scene.add(moonLight.target);
+  function refreshShadows() {
+    renderer.shadowMap.needsUpdate = true;
+    moonLight.shadow.needsUpdate = true;
+  }
   /* небесная подсветка убрана до минимума: тени должны быть глубокими */
   const hemi = new THREE.HemisphereLight(0x264673, 0x040811, 0.15);
   scene.add(hemi);
@@ -183,6 +189,8 @@ function init() {
 
   const pointer = { x: 0, y: 0, inside: false };
   let time = 0;
+  /* панель героя: метель (0..1, плавно к цели) и таймер сброса следов */
+  const fx = { blizz: 0, blizzTarget: 0, clearT: 0 };
 
   /* ---------------- утилиты ---------------- */
 
@@ -243,8 +251,15 @@ function init() {
 
   const NEAR_Z = 7.0, FAR_Z = -74.0;
   const FIELD_W = 150;
-  const SEG_X = softGL ? 170 : 240;
-  const SEG_Z = softGL ? 110 : 160;
+  const SEG_X = softGL ? 220 : 384;
+  const SEG_Z = softGL ? 120 : 176;
+  /* столбцы сгущены к центру долины (там рисует курсор): ~0.12 м у центра против
+     0.63 м при равномерной сетке, к боковым склонам ~1 м. uv.x = x / FIELD_W + 0.5 */
+  const GRID_A = 0.3;
+  function gridX(u) {
+    const s = u * 2 - 1;
+    return 0.5 * FIELD_W * (GRID_A * s + (1 - GRID_A) * s * s * s);
+  }
 
   const snowGeo = (function buildGrid() {
     const cols = SEG_X + 1, rows = SEG_Z + 1;
@@ -258,13 +273,12 @@ function init() {
       const t = Math.pow(vES, 1.85);            /* линейная доля по z */
       const z = NEAR_Z + (FAR_Z - NEAR_Z) * t;
       for (let c = 0; c < cols; c++) {
-        const u = c / SEG_X;
-        const x = (u - 0.5) * FIELD_W;
+        const x = gridX(c / SEG_X);
         const i = (r * cols + c);
         pos[i * 3] = x;
         pos[i * 3 + 1] = terrainHeight(x, z);
         pos[i * 3 + 2] = z;
-        uvs[i * 2] = u;
+        uvs[i * 2] = x / FIELD_W + 0.5;
         uvs[i * 2 + 1] = t;
       }
     }
@@ -286,7 +300,7 @@ function init() {
 
   /* ---------------- симуляция следа на GPU (ping-pong) ---------------- */
 
-  const SIM = softGL ? 320 : 512;
+  const SIM = softGL ? 512 : 1024;
   let simOK = true;
   let rtA = null, rtB = null;
   try {
@@ -320,10 +334,12 @@ function init() {
       uActive: { value: 0 },
       uRadius: { value: 0.0136 },
       uDepth: { value: 0.30 },
-      uRim: { value: 0.07 },
+      uRim: { value: 0.075 },
       uTau: { value: 3.4 },
-      uDiff: { value: 0.16 },
+      uDiff: { value: 0.30 },
       uDt: { value: 0.016 },
+      uTexel: { value: 1 / SIM },
+      uClear: { value: 0 },
       uAspect: { value: FIELD_W / (NEAR_Z - FAR_Z) }
     },
     vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }',
@@ -332,6 +348,7 @@ function init() {
       'uniform vec2 uSegA; uniform vec2 uSegB;',
       'uniform float uActive; uniform float uRadius; uniform float uDepth; uniform float uRim;',
       'uniform float uTau; uniform float uDiff; uniform float uDt; uniform float uAspect;',
+      'uniform float uTexel; uniform float uClear;',
       'varying vec2 vUv;',
       /* расстояние до отрезка в координатах (u, v*aspect) */
       'float segDist(vec2 p, vec2 a, vec2 b) {',
@@ -341,13 +358,13 @@ function init() {
       '}',
       'void main(){',
       '  float h = texture2D(uPrev, vUv).r;',
-      /* затухание и мягкая диффузия */
-      '  vec2 tx = vec2(1.0 / 512.0, 1.0 / 512.0);',
+      '  vec2 tx = vec2(uTexel);',
       '  float lap = (texture2D(uPrev, vUv + vec2(tx.x, 0.0)).r + texture2D(uPrev, vUv - vec2(tx.x, 0.0)).r',
       '             + texture2D(uPrev, vUv + vec2(0.0, tx.y)).r + texture2D(uPrev, vUv - vec2(0.0, tx.y)).r) * 0.25 - h;',
-      '  h += lap * uDiff;',
-      '  h *= exp(-uDt / uTau);',
-      '  if (abs(h) < 0.0009) h = 0.0;',
+      /* диффузия и затухание на единицу времени, а не на кадр; uClear — плавный сброс следов */
+      '  h += lap * min(0.9, (uDiff + uClear * 0.6) * uDt * 60.0);',
+      '  h *= exp(-uDt * (1.0 / uTau + uClear * 3.0));',
+      '  if (abs(h) < 0.0006) h = 0.0;',
       /* вмятина: гауссов профиль вдоль капсулы, только новые сегменты */
       '  if (uActive > 0.5) {',
       '    vec2 p = vec2(vUv.x * uAspect, vUv.y);',
@@ -355,11 +372,13 @@ function init() {
       '    vec2 b = vec2(uSegB.x * uAspect, uSegB.y);',
       '    float d = segDist(p, a, b) / uRadius;',
       '    float bmask = step(0.0039, vUv.x) * step(0.0039, vUv.y) * step(vUv.x, 0.9961) * step(vUv.y, 0.9961);',
-      '    float dent = -uDepth * exp(-d * d * 1.5) * bmask;',
+      /* мягкий колокол: гаусс, плавно обрезанный smoothstep — у штампа нет края */
+      '    float dent = -uDepth * exp(-d * d * 1.35) * (1.0 - smoothstep(1.3, 2.3, d)) * bmask;',
       '    h = min(h, dent);',
-      /* валик только на нетронутом снегу и только снаружи вмятины */
-      '    float rim = uRim * exp(-pow((d - 1.7) * 1.5, 2.0)) * smoothstep(1.0, 1.7, d) * bmask;',
-      '    if (h >= 0.0) h = max(h, rim);',
+      /* пушистый валик снаружи борозды; вводится непрерывно (без порога h >= 0,
+         который давал ступеньки по краю старых следов) */
+      '    float rim = uRim * exp(-pow((d - 1.6) / 0.45, 2.0)) * smoothstep(0.9, 1.5, d) * bmask;',
+      '    h = mix(h, max(h, rim), smoothstep(-0.05, 0.0, h));',
       '  }',
       '  gl_FragColor = vec4(h, 0.0, 0.0, 1.0);',
       '}'
@@ -382,8 +401,14 @@ function init() {
     uNear: { value: NEAR_Z },
     uFar: { value: FAR_Z },
     uFieldW: { value: FIELD_W },
+    uSimTexel: { value: 1 / SIM },
     uLightDir: { value: MOON_DIR },
-    uGlint: { value: new THREE.Color(0xdfeeff) }
+    uGlint: { value: new THREE.Color(0xdfeeff) },
+    /* позёмка по поверхности: накопленный снос ветром (м) и сила; тёплый отсвет окон */
+    uDriftOff: { value: 0 },
+    uDrift: { value: 1 },
+    uWarmPos: { value: new THREE.Vector3(0, -999, 0) },
+    uWarm: { value: 0 }
   };
 
   const snowMat = new THREE.MeshStandardMaterial({
@@ -439,11 +464,14 @@ function init() {
 
     shader.fragmentShader = [
       'uniform sampler2D uHm;',
-      'uniform float uNear; uniform float uFar; uniform float uFieldW;',
+      'uniform float uNear; uniform float uFar; uniform float uFieldW; uniform float uSimTexel;',
       'uniform vec3 uLightDir; uniform vec3 uGlint;',
+      'uniform float uDriftOff; uniform float uDrift; uniform vec3 uWarmPos; uniform float uWarm;',
       'varying vec2 vHmUv; varying float vDef; varying vec3 vWPos; varying vec3 vWNrm;',
       'float gMoonVis = 1.0;',                 /* видимость луны (тень) из цикла освещения */
       'vec3 gSnowNW = vec3(0.0, 1.0, 0.0);',   /* мировая нормаль снега с вмятинами */
+      'float gHmC = 0.0;',                     /* высота следа во фрагменте (м, < 0 — борозда) */
+      'float gHmLap = 0.0;',                   /* вогнутость: > 0 на дне борозды */
       SNOW_NOISE
     ].join('\n') + '\n' + shader.fragmentShader;
 
@@ -452,18 +480,33 @@ function init() {
       [
         '#include <normal_fragment_begin>',
         '{',
-        '  vec2 texel = vec2(1.0 / 512.0);',
-        '  float dX = texture2D(uHm, vHmUv + vec2(texel.x, 0.0)).r - texture2D(uHm, vHmUv - vec2(texel.x, 0.0)).r;',
-        '  float dZ = texture2D(uHm, vHmUv + vec2(0.0, texel.y)).r - texture2D(uHm, vHmUv - vec2(0.0, texel.y)).r;',
-        '  float wx = (uFieldW / 512.0) * 2.0;',
-        '  float wz = ((uNear - uFar) / 512.0) * 2.0;',
+        /* 9 выборок на радиусе 1.75 текселя, ядро Собеля: сглаживание поперёк
+           (1-2-1) и центральная разность вдоль — без ступенек текселей */
+        '  float tr = 1.75 * uSimTexel;',
+        '  float hC = texture2D(uHm, vHmUv).r;',
+        '  float hL = texture2D(uHm, vHmUv + vec2(-tr, 0.0)).r, hR = texture2D(uHm, vHmUv + vec2(tr, 0.0)).r;',
+        '  float hD = texture2D(uHm, vHmUv + vec2(0.0, -tr)).r, hU = texture2D(uHm, vHmUv + vec2(0.0, tr)).r;',
+        '  float hLD = texture2D(uHm, vHmUv + vec2(-tr, -tr)).r, hRD = texture2D(uHm, vHmUv + vec2(tr, -tr)).r;',
+        '  float hLU = texture2D(uHm, vHmUv + vec2(-tr, tr)).r, hRU = texture2D(uHm, vHmUv + vec2(tr, tr)).r;',
+        '  float gx = ((hRD + 2.0 * hR + hRU) - (hLD + 2.0 * hL + hLU)) / 8.0;',
+        '  float gz = ((hLU + 2.0 * hU + hRU) - (hLD + 2.0 * hD + hRD)) / 8.0;',
         '  float edgeMask = smoothstep(0.05, 0.18, vHmUv.x) * (1.0 - smoothstep(0.82, 0.95, vHmUv.x)) * smoothstep(0.0, 0.015, vHmUv.y) * (1.0 - smoothstep(0.82, 0.95, vHmUv.y));',
-        '  vec3 nW = normalize(vWNrm + vec3(-dX / wx * 1.5, 0.0, dZ / wz * 1.5) * edgeMask);',
+        /* dh/dx = gx / (tr * W); v растёт к дальнему краю (z убывает), отсюда знак по z */
+        '  vec3 nW = normalize(vWNrm + vec3(-gx / (tr * uFieldW), 0.0, gz / (tr * (uNear - uFar))) * 1.35 * edgeMask);',
+        '  gHmC = hC * edgeMask;',
+        '  gHmLap = ((hL + hR + hU + hD) * 0.25 - hC) * edgeMask;',
+        '  float inGroove = smoothstep(0.01, 0.20, -gHmC);',
+        '  float onRim = smoothstep(0.012, 0.06, gHmC);',
+        /* кристаллический микрорельеф, две октавы; в утрамбованной борозде глаже,
+           на рыхлом валике пушистее; гаснет там, где октава мельче пикселя */
+        '  float micro = mix(1.0, 0.45, inGroove) * (1.0 + 0.8 * onRim);',
         '  vec2 mp = vWPos.xz * 26.0;',
         '  float fw = max(fwidth(mp.x), fwidth(mp.y));',
-        '  float mFade = 1.0 - smoothstep(0.16, 0.62, fw);',
-        '  vec2 gq = vec2(vn(mp) - 0.5, vn(mp + 19.7) - 0.5);',
-        '  nW = normalize(nW + vec3(gq.x, 0.0, gq.y) * 0.06 * mFade);',
+        '  vec2 gq = vec2(vn(mp) - 0.5, vn(mp + 19.7) - 0.5) * (1.0 - smoothstep(0.16, 0.62, fw));',
+        '  vec2 mp2 = vWPos.xz * 71.0;',
+        '  float fw2 = max(fwidth(mp2.x), fwidth(mp2.y));',
+        '  gq += vec2(vn(mp2 + 7.3) - 0.5, vn(mp2 + 41.1) - 0.5) * 0.55 * (1.0 - smoothstep(0.16, 0.62, fw2));',
+        '  nW = normalize(nW + vec3(gq.x, 0.0, gq.y) * 0.06 * micro);',
         '  gSnowNW = nW;',
         '  normal = normalize((viewMatrix * vec4(nW, 0.0)).xyz);',
         '}'
@@ -486,8 +529,24 @@ function init() {
         '  float shade = 1.0 - gMoonVis;',
         '  outgoingLight += diffuseColor.rgb * vec3(0.006, 0.011, 0.022) * shade;',
         '  outgoingLight *= mix(vec3(1.0), vec3(0.90, 0.96, 1.10), shade * 0.85);',
-        '  float trail = smoothstep(-0.015, -0.20, vDef);',
-        '  outgoingLight *= mix(vec3(1.0), vec3(0.78, 0.89, 1.10), trail);',
+        /* след: AO на дне утрамбованной борозды (глубина + вогнутость), холодный тон,
+           свежий рыхлый валик по краю чуть светлее */
+        '  float inGr = smoothstep(0.01, 0.24, -gHmC);',
+        '  float concav = clamp(gHmLap * 16.0, 0.0, 1.0);',
+        '  outgoingLight *= (1.0 - 0.28 * inGr - 0.20 * concav) * mix(vec3(1.0), vec3(0.80, 0.90, 1.10), inGr);',
+        '  outgoingLight *= 1.0 + 0.10 * smoothstep(0.012, 0.06, gHmC);',
+        /* позёмка: вытянутые по ветру полосы снежной пыли скользят по насту,
+           ловят луну и (у собора) тёплый свет окон */
+        '  float dcamS = length(cameraPosition - vWPos);',
+        '  vec2 sp = vec2(vWPos.x * 0.32 - uDriftOff * 0.32, vWPos.z * 1.9);',
+        /* у скользящего взгляда полоса уже пикселя — гасим по экранной частоте, иначе муар */
+        '  float stAA = 1.0 - smoothstep(0.12, 0.35, max(fwidth(sp.y), fwidth(sp.x) * 3.0));',
+        '  float st = vn(sp) * 0.65 + vn(sp * 2.3 + 11.0) * 0.35;',
+        '  st = smoothstep(0.55, 0.95, st) * stAA * smoothstep(4.0, 9.0, dcamS) * (1.0 - smoothstep(20.0, 38.0, dcamS));',
+        '  vec3 wv = vWPos - uWarmPos;',
+        '  float warmW = uWarm * exp(-dot(wv.xz, wv.xz) / 98.0);',
+        '  vec3 stCol = vec3(0.55, 0.66, 0.80) * (0.35 + 0.65 * gMoonVis) + vec3(1.0, 0.55, 0.24) * warmW;',
+        '  outgoingLight += stCol * st * uDrift * 0.035;',
         '}',
         '#include <opaque_fragment>'
       ].join('\n')
@@ -520,7 +579,7 @@ function init() {
       ].join('\n')
     );
   };
-  snowMat.customProgramCacheKey = function () { return 'snow-standard-v2'; };
+  snowMat.customProgramCacheKey = function () { return 'snow-standard-v3'; };
 
   snowUniforms.uHm.value = simRead.texture;
 
@@ -546,9 +605,15 @@ function init() {
   sky.frustumCulled = false;
   scene.add(sky);
 
+  /* общее время сцены для мерцания звёзд и позёмки */
+  const uSceneTime = { value: 0 };
+  /* половина высоты буфера в пикселях: тот же масштаб размера точек, что у PointsMaterial */
+  const uHalfH = { value: 450 };
+
   (function stars() {
     const N = 360;
     const p = new Float32Array(N * 3);
+    const ph = new Float32Array(N * 3);   /* фаза, скорость мерцания, яркость */
     const rnd = rand(717);
     for (let i = 0; i < N; i++) {
       const a = rnd() * Math.PI * 2;
@@ -556,13 +621,40 @@ function init() {
       p[i * 3] = Math.cos(a) * r;
       p[i * 3 + 1] = 26 + rnd() * 96;
       p[i * 3 + 2] = Math.sin(a) * r - 30;
+      ph[i * 3] = rnd() * Math.PI * 2;
+      ph[i * 3 + 1] = 0.6 + rnd() * 2.2;
+      ph[i * 3 + 2] = 0.7 + rnd() * 0.3;
     }
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.BufferAttribute(p, 3));
-    const pts = new THREE.Points(g, new THREE.PointsMaterial({
-      size: 0.85, map: radialTex(32, [[0, 'rgba(255,255,255,1)'], [1, 'rgba(255,255,255,0)']]),
-      transparent: true, opacity: 0.42, depthWrite: false, sizeAttenuation: true,
-      color: 0xbfd6ef, fog: false
+    g.setAttribute('aTw', new THREE.BufferAttribute(ph, 3));
+    const pts = new THREE.Points(g, new THREE.ShaderMaterial({
+      transparent: true, depthWrite: false, fog: false,
+      uniforms: { uTime: uSceneTime, uHalfH: uHalfH, uColor: { value: new THREE.Color(0xbfd6ef) } },
+      vertexShader: [
+        'attribute vec3 aTw;',
+        'uniform float uTime; uniform float uHalfH;',
+        'varying float vA;',
+        'void main(){',
+        '  vec4 mv = modelViewMatrix * vec4(position, 1.0);',
+        '  gl_PointSize = 0.85 * uHalfH / max(1.0, -mv.z);',
+        /* сцинтилляция: две несоизмеримые частоты, у горизонта сильнее (толще атмосфера) */
+        '  float lowSky = 1.0 - smoothstep(30.0, 90.0, position.y);',
+        '  float tw = sin(uTime * aTw.y + aTw.x) * sin(uTime * aTw.y * 0.37 + aTw.x * 1.7);',
+        '  vA = 0.42 * aTw.z * (1.0 + tw * mix(0.22, 0.40, lowSky));',
+        '  gl_Position = projectionMatrix * mv;',
+        '}'
+      ].join('\n'),
+      fragmentShader: [
+        'uniform vec3 uColor;',
+        'varying float vA;',
+        'void main(){',
+        '  float a = clamp(1.0 - 2.0 * length(gl_PointCoord - 0.5), 0.0, 1.0) * vA;',
+        '  gl_FragColor = vec4(uColor, a);',
+        '  #include <tonemapping_fragment>',
+        '  #include <colorspace_fragment>',
+        '}'
+      ].join('\n')
     }));
     pts.frustumCulled = false;
     scene.add(pts);
@@ -717,29 +809,33 @@ function init() {
     scene.add(m);
   }
 
-  /* ---------- ели: упругие лапы (vertex) и сбитый снег (fragment) ----------
-     Импульсы и зоны хранятся в мировых координатах. Рычаг лапы считается от оси
-     ствола по реальным габаритам модели (uTreeMaxR / uTreeMaxY): ствол и вершина
-     неподвижны, концы лап пружинят. Слоты смешиваются нормированным soft-max —
-     смещение никогда не больше самого сильного слота (никакого += наложения). */
+  /* ---------- ели: жёсткие пружинящие лапы (vertex) и сбитый снег (fragment) ----------
+     Касание поворачивает ярус кроны вокруг вертикальной оси ствола (yaw) с лёгким
+     наклоном кончиков (pitch). Поворот сохраняет расстояния внутри лапы, поэтому
+     ветка качается как упругая древесина, а не тянется «желе». Угол растёт от ствола
+     к кончику по реальному радиусу модели (uTreeMaxR) и спадает по высоте от яруса
+     касания. Слоты смешиваются нормированным soft-max: угол не больше самого
+     сильного слота и не больше BRANCH_YAW (никакого += наложения). */
 
   const BRANCH_N = 12, CLEAR_N = 20;
-  const BRANCH_RADIUS = 2.0;   /* м: зона влияния одного касания */
-  const BRANCH_LIFE = 1.6;     /* exp(-3.8 * 1.6) ≈ 0.2 % */
-  const BRANCH_GAIN = 0.30;    /* м прогиба кончика лапы на единицу силы */
-  const BRANCH_MAX = 0.42;     /* м: предел смещения */
+  const BRANCH_LIFE = 0.9;     /* exp(-6.2 * 0.9) ≈ 0.4 % */
+  const BRANCH_YAW = 0.085;    /* рад: предел поворота яруса вокруг ствола */
+  const BRANCH_PITCH = 0.05;   /* рад: предел наклона кончиков */
+  const BRANCH_TIER = 1.5;     /* м: вертикальный охват касания (полный вес в пределах 0.45 м) */
   const CLEAR_R = 1.2;
   const CLEAR_ON = 0.15, CLEAR_HOLD = 2.5, CLEAR_BACK = 3.5;
 
-  const uBranchPosArr = [], uBranchDirArr = [], uSnowClearArr = [];
+  const uBranchPosArr = [], uBranchDirArr = [], uBranchTreeArr = [], uSnowClearArr = [];
   for (let i = 0; i < BRANCH_N; i++) {
-    uBranchPosArr.push(new THREE.Vector4(0, -999, 0, 0));   /* xyz: точка касания, w: амплитуда со знаком */
-    uBranchDirArr.push(new THREE.Vector4(0, 1, 0, 0));      /* xyz: направление, w: огибающая (вес) */
+    uBranchPosArr.push(new THREE.Vector4(0, -999, 0, 0));   /* xyz: точка касания, w: пружина со знаком */
+    uBranchDirArr.push(new THREE.Vector4(0, 0, 0, 0));      /* x: доля yaw, y: доля pitch, w: огибающая (вес) */
+    uBranchTreeArr.push(new THREE.Vector4(0, 0, 0, 0));     /* xy: ось ствола задетой ели (мир) */
   }
   for (let i = 0; i < CLEAR_N; i++) uSnowClearArr.push(new THREE.Vector4(0, -999, 0, 0));
   const branchUniforms = {
     uBranchPos: { value: uBranchPosArr },
     uBranchDir: { value: uBranchDirArr },
+    uBranchTree: { value: uBranchTreeArr },
     uSnowClear: { value: uSnowClearArr },
     uBranchCount: { value: 0 },
     uClearCount: { value: 0 }
@@ -747,11 +843,12 @@ function init() {
 
   const PINE_VERT_PARS = [
     '#define BRANCH_N ' + BRANCH_N,
-    '#define BRANCH_RADIUS ' + BRANCH_RADIUS.toFixed(3),
-    '#define BRANCH_GAIN ' + BRANCH_GAIN.toFixed(3),
-    '#define BRANCH_MAX ' + BRANCH_MAX.toFixed(3),
+    '#define BRANCH_YAW ' + BRANCH_YAW.toFixed(4),
+    '#define BRANCH_PITCH ' + BRANCH_PITCH.toFixed(4),
+    '#define BRANCH_TIER ' + BRANCH_TIER.toFixed(3),
     'uniform vec4 uBranchPos[BRANCH_N];',
     'uniform vec4 uBranchDir[BRANCH_N];',
+    'uniform vec4 uBranchTree[BRANCH_N];',
     'uniform int uBranchCount;',
     'uniform vec2 uTreeAxis;',
     'uniform float uTreeMaxR;',
@@ -762,45 +859,79 @@ function init() {
     'varying vec2 vTreeRY;'
   ].join('\n');
 
-  const PINE_VERT_MAIN = [
-    '#include <begin_vertex>',
-    '{',
-    '  float pR = length(position.xz - uTreeAxis);',
-    '  vTreeRY = vec2(pR / uTreeMaxR, clamp((position.y - uTreeMinY) / max(uTreeMaxY - uTreeMinY, 1e-4), 0.0, 1.0));',
-    '  mat4 instM = mat4(1.0);',
+  /* до begin_vertex: угол считается здесь, чтобы повернуть и нормаль */
+  const PINE_NRM_MAIN = [
+    '#include <beginnormal_vertex>',
+    'mat4 instM = mat4(1.0);',
     '#ifdef USE_INSTANCING',
     '  instM = instanceMatrix;',
     '#endif',
-    '  vec3 wpB = (modelMatrix * instM * vec4(transformed, 1.0)).xyz;',
-    /* ствол закреплён, лапа работает как консоль */
-    '  float lever = smoothstep(0.15 * uTreeMaxR, 0.78 * uTreeMaxR, pR);',
+    'mat4 treeM = modelMatrix * instM;',
+    'vec2 bRel = position.xz - uTreeAxis;',
+    'float bR = length(bRel);',
+    'float bYaw = 0.0;',
+    'float bPitch = 0.0;',
+    '{',
+    /* консоль: ствол закреплён, угол растёт к кончику лапы */
+    '  float lever = smoothstep(0.16 * uTreeMaxR, 0.90 * uTreeMaxR, bR);',
     '  if (uBranchCount > 0 && lever > 0.0) {',
+    '    vec3 trunkW = (treeM * vec4(uTreeAxis.x, position.y, uTreeAxis.y, 1.0)).xyz;',
     '    float wSum = 0.0;',
-    '    vec3 dSum = vec3(0.0);',
+    '    vec2 vSum = vec2(0.0);',
     '    for (int bi = 0; bi < BRANCH_N; bi++) {',
     '      if (bi >= uBranchCount) break;',
     '      float envB = uBranchDir[bi].w;',
     '      if (envB <= 1e-4) continue;',
-    '      float fall = 1.0 - smoothstep(0.35 * BRANCH_RADIUS, BRANCH_RADIUS, distance(wpB, uBranchPos[bi].xyz));',
-    '      float w = envB * fall;',
-    '      if (w <= 1e-5) continue;',
-    '      w *= w; w *= w;',          /* soft-max: доминирует сильнейший слот, без скачков между слотами */
+    /* только задетая ель: ось её ствола совпадает с осью этого инстанса */
+    '      float same = 1.0 - smoothstep(0.05, 0.3, distance(trunkW.xz, uBranchTree[bi].xy));',
+    /* ярус: полный вес у высоты касания, к соседним ярусам спадает */
+    '      float tier = 1.0 - smoothstep(0.3 * BRANCH_TIER, BRANCH_TIER, abs(trunkW.y - uBranchPos[bi].y));',
+    '      float g = same * tier;',
+    '      if (g <= 1e-4) continue;',
+    '      float w = envB * g;',
+    '      w *= w; w *= w;',
     '      wSum += w;',
-    '      dSum += w * (uBranchPos[bi].w * fall) * uBranchDir[bi].xyz;',
+    '      vSum += w * (uBranchPos[bi].w * g) * uBranchDir[bi].xy;',
     '    }',
     '    if (wSum > 0.0) {',
-    '      float tip = clamp(pR / uTreeMaxR, 0.0, 1.0);',
-    '      vec3 dispW = (dSum / wSum) * lever * (0.55 + 0.45 * tip * tip) * BRANCH_GAIN;',
-    '      float dl = length(dispW);',
-    '      if (dl > BRANCH_MAX) dispW *= BRANCH_MAX / dl;',
-    '      mat3 im3 = mat3(modelMatrix) * mat3(instM);',
-    /* мир → локаль: поворот и равномерный масштаб, поэтому transpose / s² */
-    '      transformed += transpose(im3) * dispW / max(dot(im3[0], im3[0]), 1e-8);',
-    '      wpB += dispW;',
+    '      vec2 bend = vSum / wSum * lever;',
+    '      bYaw = clamp(bend.x * BRANCH_YAW, -BRANCH_YAW, BRANCH_YAW);',
+    '      bPitch = clamp(bend.y * BRANCH_PITCH, -BRANCH_PITCH, BRANCH_PITCH);',
     '    }',
     '  }',
-    '  vWorldPosP = wpB;',
-    '  vWNrm = normalize(mat3(modelMatrix) * mat3(instM) * normal);',
+    '}',
+    /* нормаль: наклон в радиальной плоскости, затем yaw — как у вершины */
+    'vec2 bDir = bR > 1e-5 ? bRel / bR : vec2(1.0, 0.0);',
+    'if (bPitch != 0.0) {',
+    '  float nr = dot(objectNormal.xz, bDir);',
+    '  vec2 nt = objectNormal.xz - nr * bDir;',
+    '  float cP = cos(bPitch), sP = sin(bPitch);',
+    '  float nr2 = nr * cP - objectNormal.y * sP;',
+    '  objectNormal.y = nr * sP + objectNormal.y * cP;',
+    '  objectNormal.xz = nt + nr2 * bDir;',
+    '}',
+    'if (bYaw != 0.0) {',
+    '  float cY = cos(bYaw), sY = sin(bYaw);',
+    '  objectNormal.xz = vec2(cY * objectNormal.x + sY * objectNormal.z, -sY * objectNormal.x + cY * objectNormal.z);',
+    '}'
+  ].join('\n');
+
+  const PINE_VERT_MAIN = [
+    '#include <begin_vertex>',
+    '{',
+    '  vec2 rel = transformed.xz - uTreeAxis;',
+    '  if (bPitch != 0.0) {',
+    '    transformed.y += length(rel) * sin(bPitch);',
+    '    rel *= cos(bPitch);',
+    '  }',
+    '  if (bYaw != 0.0) {',
+    '    float cY = cos(bYaw), sY = sin(bYaw);',
+    '    rel = vec2(cY * rel.x + sY * rel.y, -sY * rel.x + cY * rel.y);',
+    '  }',
+    '  transformed.xz = uTreeAxis + rel;',
+    '  vTreeRY = vec2(bR / uTreeMaxR, clamp((position.y - uTreeMinY) / max(uTreeMaxY - uTreeMinY, 1e-4), 0.0, 1.0));',
+    '  vWorldPosP = (treeM * vec4(transformed, 1.0)).xyz;',
+    '  vWNrm = normalize(mat3(treeM) * objectNormal);',
     '}'
   ].join('\n');
 
@@ -856,10 +987,12 @@ function init() {
     mat.onBeforeCompile = function (shader) {
       mat.userData.shader = shader;
       Object.assign(shader.uniforms, branchUniforms, treeU);
-      shader.vertexShader = PINE_VERT_PARS + '\n' + shader.vertexShader.replace('#include <begin_vertex>', PINE_VERT_MAIN);
+      shader.vertexShader = PINE_VERT_PARS + '\n' + shader.vertexShader
+        .replace('#include <beginnormal_vertex>', PINE_NRM_MAIN)
+        .replace('#include <begin_vertex>', PINE_VERT_MAIN);
       shader.fragmentShader = PINE_FRAG_PARS + '\n' + shader.fragmentShader.replace('#include <map_fragment>', PINE_FRAG_MAIN);
     };
-    mat.customProgramCacheKey = function () { return 'pineSpringV2'; };
+    mat.customProgramCacheKey = function () { return 'pineSpringV3'; };
     mat.needsUpdate = true;
     return mat;
   }
@@ -1073,7 +1206,7 @@ function init() {
           models.failed.push(name);
           console.error(name, e);
         }
-        renderer.shadowMap.needsUpdate = true;
+        refreshShadows();
         resolve();
       }, undefined, function (err) {
         models.failed.push(name);
@@ -1109,6 +1242,11 @@ function init() {
     m.customProgramCacheKey = function () { return 'slateCliffV2:' + g; };
     m.needsUpdate = true;
   }
+
+  /* тёплый свет окон собора (задаётся при загрузке, пульсирует в stepLogic) */
+  const WARM_I = 30, WARM_SPILL = 0.55;
+  let warmLight = null, warmSpill = null;
+  const warmSrcPos = new THREE.Vector3(0, -999, 0);   /* окна собора в мире: для позёмки */
 
   const modelLoads = [
     loadGLB('snow-pine-a', 'assets/models/snow-pine-a.glb?v=3', function (gltf) {
@@ -1191,12 +1329,15 @@ function init() {
         });
       });
 
-      /* тёплый свет только в окнах: мягкая подсветка фасада, без шара над крышей */
-      const warmLight = new THREE.PointLight(0xff9d3b, 30, 20, 2);
+      /* тёплый свет только в окнах: мягкая подсветка фасада, без шара над крышей;
+         интенсивность пульсирует в stepLogic (свечи) */
+      warmLight = new THREE.PointLight(0xff9d3b, WARM_I, 20, 2);
       warmLight.position.set(0, CATH_H * 0.30, 3.4);
       holder.add(warmLight);
 
       scene.add(holder);
+      holder.updateMatrixWorld(true);
+      warmLight.getWorldPosition(warmSrcPos);
       const cb = new THREE.Box3().setFromObject(holder);
       models.cathTopY = Math.round(cb.max.y * 100) / 100;
       models.cathMinY = Math.round(cb.min.y * 100) / 100;
@@ -1207,11 +1348,15 @@ function init() {
       );
       const spill = new THREE.Mesh(new THREE.PlaneGeometry(18, 12), new THREE.MeshBasicMaterial({
         map: radialTex(128, [[0, 'rgba(255, 160, 70, 0.5)'], [0.45, 'rgba(255, 130, 40, 0.16)'], [1, 'rgba(255, 120, 30, 0)']]),
-        transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, opacity: 0.55, fog: false
+        transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, opacity: WARM_SPILL, fog: false
       }));
       spill.rotation.x = -Math.PI / 2;
       spill.position.set(spillPos.x, terrainHeight(spillPos.x, spillPos.z) + 0.09, spillPos.z);
       scene.add(spill);
+      warmSpill = spill;
+      /* позёмка у подножия ловит тот же тёплый свет */
+      snowUniforms.uWarmPos.value.copy(spill.position);
+      snowUniforms.uWarm.value = 1;
     }),
 
     /* ---------- горный хребет на горизонте ---------- */
@@ -1352,13 +1497,13 @@ function init() {
   scene.add(shedPts);
 
   const branchSlots = [];
-  for (let i = 0; i < BRANCH_N; i++) branchSlots.push({ age: 99, strength: 0, wx: 0, wy: -999, wz: 0, dx: 0, dy: 1, dz: 0 });
+  for (let i = 0; i < BRANCH_N; i++) branchSlots.push({ age: 99, strength: 0, wx: 0, wy: -999, wz: 0, ax: 0, az: 0, yaw: 0, pitch: 0 });
   const clearSlots = [];
   for (let i = 0; i < CLEAR_N; i++) clearSlots.push({ age: 99, wx: 0, wy: -999, wz: 0 });
-  let lastImpulse = -1;
 
   function smooth01(t) { t = Math.min(1, Math.max(0, t)); return t * t * (3 - 2 * t); }
-  function branchEnv(sB) { return sB.age >= BRANCH_LIFE ? 0 : sB.strength * Math.exp(-3.8 * sB.age); }
+  /* жёсткая, сильно задемпфированная пружина: холодная лапа отщёлкивает назад */
+  function branchEnv(sB) { return sB.age >= BRANCH_LIFE ? 0 : sB.strength * Math.exp(-6.2 * sB.age); }
   /* вес затемнения в шейдере: 0.15 с нарастание, держится до 2.5 с, возврат 3.5 с */
   function clearWeight(age) {
     if (age >= CLEAR_HOLD + CLEAR_BACK) return 0;
@@ -1373,8 +1518,7 @@ function init() {
     return 1 - smooth01((age - CLEAR_HOLD) / CLEAR_BACK);
   }
 
-  const _bDir = new THREE.Vector3();
-  function pushBranch(hit, dir, strength) {
+  function pushBranch(hit, dir, strength, tree) {
     /* занимаем самый затухший слот: живые пружины не обрываются на полувзмахе */
     let k = 0, low = Infinity;
     for (let i = 0; i < BRANCH_N; i++) {
@@ -1384,8 +1528,13 @@ function init() {
     const sB = branchSlots[k];
     sB.age = 0; sB.strength = strength;
     sB.wx = hit.x; sB.wy = hit.y; sB.wz = hit.z;
-    _bDir.set(dir.x, dir.y * 0.6 + 0.35, dir.z).normalize();   /* вдоль взмаха + лёгкий подъём */
-    sB.dx = _bDir.x; sB.dy = _bDir.y; sB.dz = _bDir.z;
+    sB.ax = tree.ax; sB.az = tree.az;
+    /* +yaw ведёт точку (rx, rz) вдоль (rz, -rx): берём касательную долю взмаха */
+    const rx = hit.x - tree.ax, rz = hit.z - tree.az;
+    const rl = Math.hypot(rx, rz) || 1;
+    sB.yaw = Math.max(-1, Math.min(1, (dir.x * rz - dir.z * rx) / rl * 1.4));
+    /* задетая лапа приседает, взмах вверх приподнимает кончики */
+    sB.pitch = Math.max(-1, Math.min(1, dir.y * 0.9 - 0.45 * (1 - Math.abs(sB.yaw))));
   }
 
   function pushClear(hit) {
@@ -1413,11 +1562,12 @@ function init() {
       const sB = branchSlots[i];
       if (sB.age >= BRANCH_LIFE) { uBranchPosArr[i].w = 0; uBranchDirArr[i].w = 0; continue; }
       sB.age += dt;
-      /* 40 мс атаки — без щелчка в первом кадре; дальше затухающая пружина в обе стороны */
-      const env = branchEnv(sB) * Math.min(1, sB.age / 0.04);
-      const amp = env * Math.cos(14.0 * sB.age);
+      /* 30 мс атаки — без щелчка в первом кадре; дальше затухающая пружина в обе стороны */
+      const env = branchEnv(sB) * Math.min(1, sB.age / 0.03);
+      const amp = env * Math.cos(18.0 * sB.age);
       uBranchPosArr[i].set(sB.wx, sB.wy, sB.wz, amp);
-      uBranchDirArr[i].set(sB.dx, sB.dy, sB.dz, env);
+      uBranchDirArr[i].set(sB.yaw, sB.pitch, 0, env);
+      uBranchTreeArr[i].set(sB.ax, sB.az, 0, 0);
       branchUsed = i + 1;
     }
     for (let i = 0; i < CLEAR_N; i++) {
@@ -1437,7 +1587,7 @@ function init() {
     let ox = hit.x - tree.ax, oz = hit.z - tree.az;       /* наружу от ствола */
     const ol = Math.hypot(ox, oz) || 1;
     ox /= ol; oz /= ol;
-    const kick = 0.3 + 0.3 * strength;
+    const kick = 0.3 + 0.45 * strength;
     for (let k = 0; k < n; k++) {
       const i = shedCur; shedCur = (shedCur + 1) % SHED;
       const i3 = i * 3;
@@ -1471,7 +1621,7 @@ function init() {
   function updateShed(dt) {
     if (!shedAlive && !shedDirty) return;
     let alive = 0;
-    const wind = pointer.x * 0.2;
+    const wind = pointer.x * 0.2 + fx.blizz * 2.2;
     for (let i = 0; i < SHED; i++) {
       const L = shedLife[i];
       if (L === 0) continue;
@@ -1572,12 +1722,9 @@ function init() {
     /* шаг ~0.65 м вдоль пути курсора: рядом с живым импульсом новый не ставим */
     for (let i = 0; i < BRANCH_N; i++) {
       const sB = branchSlots[i];
-      if (sB.age > 0.5) continue;
+      if (sB.age > 0.35) continue;
       if (Math.hypot(_hitP.x - sB.wx, _hitP.y - sB.wy, _hitP.z - sB.wz) < 0.65) return 2;
     }
-    const now = performance.now() * 0.001;
-    if (now - lastImpulse < 0.03 && (power || 1) <= 1) return 2;   /* не чаще ~33 импульсов/с */
-    lastImpulse = now;
 
     _camRight.setFromMatrixColumn(camera.matrixWorld, 0);
     _camUp.setFromMatrixColumn(camera.matrixWorld, 1);
@@ -1585,8 +1732,9 @@ function init() {
     if (_swipe.lengthSq() < 1e-10) _swipe.set(0, 1, 0);
     _swipe.normalize();
 
-    const strength = Math.min(1.6, Math.max(0.7, Math.hypot(dx, dy) * 150) * (power || 1));
-    pushBranch(_hitP, _swipe, strength);
+    /* сила 0.5..1 по скорости курсора за кадр (ndc/кадр); клик — полная */
+    const strength = (power || 1) > 1 ? 1 : Math.min(1, 0.5 + Math.hypot(dx, dy) * 12);
+    pushBranch(_hitP, _swipe, strength, bestTree);
 
     /* осыпание — только там, где на лапе ещё лежит снег */
     if (bestTree.shedCool <= 0 && clearAt(_hitP.x, _hitP.y, _hitP.z) < 0.2) {
@@ -1599,14 +1747,16 @@ function init() {
 
   /* ---------------- снегопад: три слоя точек ---------------- */
 
+  /* в штиль видна базовая часть хлопьев; «Метель» плавно открывает остальные */
   const FL = softGL ? [260, 200, 110] : [700, 450, 250];
+  const FL_EXTRA = 1.6;
   const flakes = [];
   (function buildSnowfall() {
     const sizes = [0.07, 0.11, 0.17];
     const opacity = [0.6, 0.58, 0.5];
     const rnd = rand(313);
     for (let li = 0; li < 3; li++) {
-      const n = FL[li];
+      const n = Math.round(FL[li] * FL_EXTRA);
       const pos = new Float32Array(n * 3);
       const vel = new Float32Array(n);
       for (let i = 0; i < n; i++) {
@@ -1616,44 +1766,189 @@ function init() {
         vel[i] = 0.55 + rnd() * 1.5;
       }
       const g = new THREE.BufferGeometry();
-      g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-      const pts = new THREE.Points(g, new THREE.PointsMaterial({
+      g.setAttribute('position', new THREE.BufferAttribute(pos, 3).setUsage(THREE.DynamicDrawUsage));
+      g.setDrawRange(0, FL[li]);
+      const mat = new THREE.PointsMaterial({
         size: sizes[li],
         map: radialTex(48, [[0, 'rgba(255,255,255,1)'], [0.5, 'rgba(255,255,255,0.22)'], [1, 'rgba(255,255,255,0)']]),
         transparent: true, opacity: opacity[li], depthWrite: false,
         sizeAttenuation: true, color: 0xdceaff
-      }));
+      });
+      const pts = new THREE.Points(g, mat);
       pts.frustumCulled = false;
       scene.add(pts);
-      flakes.push({ pos: pos, vel: vel, geo: g, n: n });
+      flakes.push({ pos: pos, vel: vel, geo: g, mat: mat, op: opacity[li], base: FL[li], n: n });
     }
   })();
 
-  /* ---------------- позёмка: низовой слой снега над сугробами ---------------- */
+  /* ---------------- позёмка: ветровой снег у самой поверхности ---------------- */
 
-  const DRIFT = softGL ? 60 : 170;
-  const driftPos = new Float32Array(DRIFT * 3);
-  const driftGeo = new THREE.BufferGeometry();
-  (function buildDrift() {
+  const SPIN = softGL ? 360 : 1100;
+  const SPIN_BASE = Math.round(SPIN * 0.55);
+  const SP_X0 = -36, SP_X1 = 36, SP_Z0 = -50, SP_Z1 = 5;
+  /* высоты рельефа сеткой 0.5 м: позёмке не нужно звать terrainHeight каждый кадр */
+  const LUT_S = 0.5;
+  const LUT_W = Math.ceil((SP_X1 - SP_X0) / LUT_S) + 2;
+  const LUT_H = Math.ceil((SP_Z1 - SP_Z0) / LUT_S) + 2;
+  const groundLut = new Float32Array(LUT_W * LUT_H);
+  for (let j = 0; j < LUT_H; j++) {
+    for (let i = 0; i < LUT_W; i++) groundLut[j * LUT_W + i] = terrainHeight(SP_X0 + i * LUT_S, SP_Z0 + j * LUT_S);
+  }
+  function groundAt(x, z) {
+    const gx = (x - SP_X0) / LUT_S, gz = (z - SP_Z0) / LUT_S;
+    const i = Math.max(0, Math.min(LUT_W - 2, Math.floor(gx)));
+    const j = Math.max(0, Math.min(LUT_H - 2, Math.floor(gz)));
+    const tx = Math.min(1, Math.max(0, gx - i)), tz = Math.min(1, Math.max(0, gz - j));
+    const k = j * LUT_W + i;
+    const a = groundLut[k], b = groundLut[k + 1], c = groundLut[k + LUT_W], d = groundLut[k + LUT_W + 1];
+    return (a + (b - a) * tx) * (1 - tz) + (c + (d - c) * tx) * tz;
+  }
+
+  const spinPos = new Float32Array(SPIN * 3);
+  const spinLift = new Float32Array(SPIN);
+  const spinSpd = new Float32Array(SPIN);
+  const spinPh = new Float32Array(SPIN);
+  const spinAttr = new Float32Array(SPIN * 2);   /* длина штриха (м), зерно */
+  (function buildSpin() {
     const rnd = rand(911);
-    for (let i = 0; i < DRIFT; i++) {
-      const x = (rnd() - 0.5) * 60;
-      const z = -2 - rnd() * 40;
-      driftPos[i * 3] = x;
-      driftPos[i * 3 + 1] = terrainHeight(x, z) + 0.12 + rnd() * 0.45;
-      driftPos[i * 3 + 2] = z;
+    for (let i = 0; i < SPIN; i++) {
+      const z = SP_Z1 - Math.pow(rnd(), 1.6) * (SP_Z1 - SP_Z0);   /* гуще у камеры */
+      const x = SP_X0 + rnd() * (SP_X1 - SP_X0);
+      spinLift[i] = 0.04 + Math.pow(rnd(), 2.2) * 0.7;              /* в основном у самого наста */
+      spinSpd[i] = 0.7 + rnd() * 0.6;
+      spinPh[i] = rnd() * 100;
+      spinPos[i * 3] = x;
+      spinPos[i * 3 + 1] = groundAt(x, z) + spinLift[i];
+      spinPos[i * 3 + 2] = z;
+      spinAttr[i * 2] = 0.05 + rnd() * 0.11;
+      spinAttr[i * 2 + 1] = rnd();
     }
-    driftGeo.setAttribute('position', new THREE.BufferAttribute(driftPos, 3));
-    const mat = new THREE.PointsMaterial({
-      size: 0.16,
-      map: radialTex(32, [[0, 'rgba(225,238,255,0.9)'], [1, 'rgba(225,238,255,0)']]),
-      transparent: true, opacity: 0.22, depthWrite: false,
-      sizeAttenuation: true, color: 0xcfe4ff
-    });
-    const pts = new THREE.Points(driftGeo, mat);
-    pts.frustumCulled = false;
-    scene.add(pts);
   })();
+  const spinGeo = new THREE.BufferGeometry();
+  spinGeo.setAttribute('position', new THREE.BufferAttribute(spinPos, 3).setUsage(THREE.DynamicDrawUsage));
+  spinGeo.setAttribute('aSp', new THREE.BufferAttribute(spinAttr, 2));
+  spinGeo.setDrawRange(0, SPIN_BASE);
+  const spinMat = new THREE.ShaderMaterial({
+    transparent: true, depthWrite: false,
+    uniforms: {
+      uPx: shedMat.uniforms.uPx,
+      uTime: uSceneTime,
+      uAlpha: { value: 0.22 },
+      uStretch: { value: 1 },
+      uWarmPos: { value: warmSrcPos },
+      uWarm: snowUniforms.uWarm,
+      uWispC: { value: new THREE.Vector2(0, 1) }
+    },
+    vertexShader: [
+      'attribute vec2 aSp;',
+      'uniform float uPx; uniform float uTime; uniform float uAlpha; uniform float uStretch;',
+      'uniform vec3 uWarmPos; uniform float uWarm; uniform vec2 uWispC;',
+      'varying float vA; varying float vWarm; varying float vStretch;',
+      'void main(){',
+      '  vec4 mv = modelViewMatrix * vec4(position, 1.0);',
+      '  float d = max(0.5, -mv.z);',
+      '  gl_PointSize = clamp(aSp.x * 2.2 * uPx / d, 1.5, 48.0);',
+      '  float flick = 0.65 + 0.35 * sin(uTime * (1.3 + aSp.y * 2.0) + aSp.y * 40.0);',
+      /* свет окон собора: 3D-спад; подсвеченные окнами частицы не гаснут с дальностью */
+      '  vec3 wv = position - uWarmPos;',
+      '  vWarm = uWarm * exp(-dot(wv, wv) / 60.0);',
+      '  float far = 1.0 - smoothstep(38.0, 70.0, d);',
+      '  vA = uAlpha * flick * smoothstep(2.0, 6.0, d) * mix(far, 1.0, clamp(vWarm * 1.4, 0.0, 1.0));',
+      '#ifdef WISP',
+      /* шлейф с утёса: плавно появляется и тает на краях полосы (без «телепорта») */
+      '  vA *= 1.0 - smoothstep(0.6, 1.0, abs(position.x - uWispC.x) / uWispC.y);',
+      '#endif',
+      '  vStretch = uStretch;',
+      '  gl_Position = projectionMatrix * mv;',
+      '}'
+    ].join('\n'),
+    fragmentShader: [
+      'varying float vA; varying float vWarm; varying float vStretch;',
+      'void main(){',
+      '  vec2 uv = gl_PointCoord - 0.5;',
+      /* штрих, вытянутый по ветру: длинный по x, тонкий по y */
+      '  float a = exp(-(uv.x * uv.x * 9.0 / vStretch + uv.y * uv.y * 70.0)) * vA;',
+      '  vec3 col = mix(vec3(0.72, 0.80, 0.92), vec3(1.0, 0.70, 0.38), clamp(vWarm, 0.0, 1.0));',
+      '  gl_FragColor = vec4(col, a);',
+      '}'
+    ].join('\n')
+  });
+  const spinPts = new THREE.Points(spinGeo, spinMat);
+  spinPts.frustumCulled = false;
+  scene.add(spinPts);
+
+  /* у собора ветер срывает снег с кромки утёса: шлейф проходит перед окнами
+     и подсвечивается их тёплым светом */
+  const WISP = softGL ? 40 : 110;
+  const WISP_BASE = Math.round(WISP * 0.55);
+  const WX0 = CLIFF_X - 7, WX1 = CLIFF_X + 9;
+  const wispPos = new Float32Array(WISP * 3);
+  const wispLift = new Float32Array(WISP);
+  const wispSpd = new Float32Array(WISP);
+  const wispPh = new Float32Array(WISP);
+  const wispAttr = new Float32Array(WISP * 2);
+  (function buildWisps() {
+    const rnd = rand(1213);
+    for (let i = 0; i < WISP; i++) {
+      wispPos[i * 3] = WX0 + rnd() * (WX1 - WX0);
+      wispPos[i * 3 + 2] = CLIFF_Z + 5 + rnd() * 5;     /* перед фасадом, не внутри собора */
+      wispLift[i] = 0.3 + Math.pow(rnd(), 1.4) * 4.5;
+      wispSpd[i] = 0.6 + rnd() * 0.7;
+      wispPh[i] = rnd() * 100;
+      wispPos[i * 3 + 1] = CLIFF_TOP_Y + wispLift[i];
+      wispAttr[i * 2] = 0.07 + rnd() * 0.12;
+      wispAttr[i * 2 + 1] = rnd();
+    }
+  })();
+  const wispGeo = new THREE.BufferGeometry();
+  wispGeo.setAttribute('position', new THREE.BufferAttribute(wispPos, 3).setUsage(THREE.DynamicDrawUsage));
+  wispGeo.setAttribute('aSp', new THREE.BufferAttribute(wispAttr, 2));
+  wispGeo.setDrawRange(0, WISP_BASE);
+  spinMat.uniforms.uWispC.value.set((WX0 + WX1) * 0.5, (WX1 - WX0) * 0.5);
+  const wispMat = new THREE.ShaderMaterial({
+    transparent: true, depthWrite: false,
+    defines: { WISP: 1 },
+    uniforms: spinMat.uniforms,
+    vertexShader: spinMat.vertexShader,
+    fragmentShader: spinMat.fragmentShader
+  });
+  const wispPts = new THREE.Points(wispGeo, wispMat);
+  wispPts.frustumCulled = false;
+  scene.add(wispPts);
+
+  function updateSpindrift(dt, windSpin) {
+    const n = SPIN_BASE + Math.round((SPIN - SPIN_BASE) * fx.blizz);
+    spinGeo.setDrawRange(0, n);
+    const span = SP_X1 - SP_X0;
+    for (let i = 0; i < n; i++) {
+      const i3 = i * 3;
+      const z = spinPos[i3 + 2];
+      /* порывы бегут волной вдоль долины */
+      const gust = 0.55 + 0.45 * Math.sin(time * 0.8 - spinPos[i3] * 0.12 + z * 0.21);
+      let x = spinPos[i3] + windSpin * spinSpd[i] * (0.4 + 0.6 * gust) * dt * 1.8;
+      if (x > SP_X1) x -= span; else if (x < SP_X0) x += span;
+      spinPos[i3] = x;
+      spinPos[i3 + 1] = groundAt(x, z) + spinLift[i] * (0.8 + 0.4 * gust) + Math.sin(time * 2.1 + spinPh[i]) * 0.03;
+    }
+    spinGeo.attributes.position.needsUpdate = true;
+
+    const nw = WISP_BASE + Math.round((WISP - WISP_BASE) * fx.blizz);
+    wispGeo.setDrawRange(0, nw);
+    const wspan = WX1 - WX0;
+    for (let i = 0; i < nw; i++) {
+      const i3 = i * 3;
+      const gust = 0.55 + 0.45 * Math.sin(time * 0.9 + wispPh[i]);
+      let x = wispPos[i3] + windSpin * wispSpd[i] * (0.4 + 0.6 * gust) * dt * 1.4;
+      if (x > WX1) x -= wspan; else if (x < WX0) x += wspan;
+      wispPos[i3] = x;
+      /* шлейф оседает по ветру от кромки */
+      const k = (x - WX0) / wspan;
+      wispPos[i3 + 1] = CLIFF_TOP_Y + wispLift[i] * (1 - 0.35 * k) + Math.sin(time * 1.7 + wispPh[i]) * 0.12;
+    }
+    wispGeo.attributes.position.needsUpdate = true;
+    spinMat.uniforms.uAlpha.value = 0.22 + 0.30 * fx.blizz;
+    spinMat.uniforms.uStretch.value = 1 + 1.2 * fx.blizz;
+  }
 
   /* ---------------- курсор: аналитика, без Raycaster ---------------- */
 
@@ -1695,17 +1990,31 @@ function init() {
     };
   }
 
+  /* pointermove (мышь 1000 Гц даёт десятки событий на кадр) только запоминает
+     последнюю точку; проекция на снег, штамп следа и луч в ели — раз за кадр */
+  const pending = { has: false, x: 0, y: 0, cut: false, down: false, dx: 0, dy: 0 };
+
+  function overUi(e) {
+    return !!(e.target && e.target.closest && e.target.closest('a, button, input, select, textarea'));
+  }
+
   function onMove(e) {
-    if (e.target && e.target.closest && e.target.closest('a, button, input, select, textarea')) {
-      prevUv = null;
-      return;
-    }
+    if (overUi(e)) { pending.cut = true; pending.has = false; return; }
     const rect = canvas.getBoundingClientRect();
-    const nx = ((e.clientX - rect.left) / rect.width) * 2 - 1;
-    const ny = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+    pending.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+    pending.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+    pending.has = true;
+    pointer.inside = true;
+  }
+
+  function processPointer() {
+    if (pending.cut) { pending.cut = false; prevUv = null; lastNdc.x = null; lastNdc.y = null; }
+    if (pending.down) { pending.down = false; touchPines(pending.dx, pending.dy, 0.02, -0.02, 2.6); }
+    if (!pending.has) return;
+    pending.has = false;
+    const nx = pending.x, ny = pending.y;
     pointer.x = nx;
     pointer.y = ny;
-    pointer.inside = true;
 
     const dxp = lastNdc.x == null ? 0 : nx - lastNdc.x;
     const dyp = lastNdc.y == null ? 0 : ny - lastNdc.y;
@@ -1715,6 +2024,7 @@ function init() {
     const uv = projectToSnow(nx, ny);
     if (!uv || !inStampZone(uv.u, uv.v)) { prevUv = null; return; }
 
+    /* один отрезок на кадр покрывает всё движение за кадр — без разрывов следа */
     if (prevUv && simOK) {
       segA.set(prevUv.u, prevUv.v);
       segB.set(uv.u, uv.v);
@@ -1725,13 +2035,34 @@ function init() {
   }
 
   hero.addEventListener('pointermove', onMove, { passive: true });
-  hero.addEventListener('pointerleave', function () { prevUv = null; pointer.inside = false; lastNdc.x = null; }, { passive: true });
+  hero.addEventListener('pointerleave', function () { pending.cut = true; pending.has = false; pointer.inside = false; }, { passive: true });
   hero.addEventListener('pointerdown', function (e) {
+    if (overUi(e)) return;
     const rect = canvas.getBoundingClientRect();
-    const nx = ((e.clientX - rect.left) / rect.width) * 2 - 1;
-    const ny = -((e.clientY - rect.top) / rect.height) * 2 + 1;
-    touchPines(nx, ny, 0.02, -0.02, 2.6);
+    pending.dx = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+    pending.dy = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+    pending.down = true;
   }, { passive: true });
+
+  /* ---------------- панель: «Сбросить следы» и «Метель» ---------------- */
+
+  function clearTrails() {
+    fx.clearT = 1.4;   /* ~1 с ускоренного затухания и сглаживания следов */
+    pending.cut = true;
+  }
+  function setBlizzard(on) {
+    fx.blizzTarget = on ? 1 : 0;
+    const b = document.getElementById('blizzardBtn');
+    if (b) b.setAttribute('aria-pressed', String(!!on));
+    return !!on;
+  }
+  (function bindPill() {
+    const clearBtn = document.getElementById('clearTrails');
+    const blizBtn = document.getElementById('blizzardBtn');
+    if (clearBtn) clearBtn.addEventListener('click', clearTrails);
+    if (blizBtn) blizBtn.addEventListener('click', function () { setBlizzard(fx.blizzTarget < 0.5); });
+    if (reduceMotion) hero.classList.add('is-static');   /* без анимации кнопкам нечего показать */
+  })();
 
   /* ---------------- resize ---------------- */
 
@@ -1746,6 +2077,7 @@ function init() {
     camera.updateProjectionMatrix();
     /* размер хлопьев осыпания в метрах → пиксели буфера */
     shedMat.uniforms.uPx.value = (H * renderer.getPixelRatio()) / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2));
+    uHalfH.value = H * renderer.getPixelRatio() * 0.5;
     renderer.render(scene, camera);   /* без мигания передних елей при ресайзе */
   }
 
@@ -1779,6 +2111,16 @@ function init() {
 
   function stepLogic(dt) {
     const tA = performance.now();
+    time += dt;
+    uSceneTime.value = time;
+
+    processPointer();
+
+    /* метель и сброс следов: плавные переходы */
+    fx.blizz += (fx.blizzTarget - fx.blizz) * (1 - Math.exp(-dt / 0.9));
+    if (fx.clearT > 0) fx.clearT = Math.max(0, fx.clearT - dt);
+    simMat.uniforms.uClear.value = fx.clearT > 0 ? Math.min(1, fx.clearT / 0.35) : 0;
+    scene.fog.density = FOG_DENSITY * (1 + 0.35 * fx.blizz);
 
     if (!camFrozen) {
       const tx = CAM_BASE.x + pointer.x * PARALLAX_X;
@@ -1790,33 +2132,40 @@ function init() {
 
     stepSim(dt);
 
+    const windX = pointer.x * 0.2 + fx.blizz * 3.2;
+    const fall = 1 + 1.3 * fx.blizz;
+    const sway = 0.05 * (1 + 3 * fx.blizz);
     for (let li = 0; li < flakes.length; li++) {
       const f = flakes[li];
-      const wind = pointer.x * 0.2;
-      for (let i = 0; i < f.n; i++) {
+      const nDraw = f.base + Math.round((f.n - f.base) * fx.blizz);
+      f.geo.setDrawRange(0, nDraw);
+      for (let i = 0; i < nDraw; i++) {
         const i3 = i * 3;
-        f.pos[i3] += (wind + Math.sin(time * 0.4 + i * 0.7) * 0.05) * dt * 1.6;
-        f.pos[i3 + 1] -= f.vel[i] * dt;
+        f.pos[i3] += (windX + Math.sin(time * 0.4 + i * 0.7) * sway) * dt * 1.6;
+        f.pos[i3 + 1] -= f.vel[i] * fall * dt;
+        if (f.pos[i3] > 36) f.pos[i3] -= 72; else if (f.pos[i3] < -36) f.pos[i3] += 72;
         if (f.pos[i3 + 1] < -0.5) {
           f.pos[i3 + 1] = 24;
           f.pos[i3] = (Math.random() - 0.5) * 70;
           f.pos[i3 + 2] = -60 + Math.random() * 70;
         }
       }
+      f.mat.opacity = f.op * (1 + 0.3 * fx.blizz);
       f.geo.attributes.position.needsUpdate = true;
     }
 
-    /* позёмка стелется по сугробам и реагирует на курсор */
-    for (let i = 0; i < DRIFT; i++) {
-      const i3 = i * 3;
-      driftPos[i3] += (0.35 + pointer.x * 0.9) * dt * 2.4;
-      if (driftPos[i3] > 30) {
-        driftPos[i3] = -30;
-        driftPos[i3 + 2] = -2 - Math.random() * 40;
-      }
-      driftPos[i3 + 1] = terrainHeight(driftPos[i3], driftPos[i3 + 2]) + 0.10 + (i % 7) * 0.05;
-    }
-    driftGeo.attributes.position.needsUpdate = true;
+    /* позёмка: частицы у наста + полосы по самому снегу (шейдер) */
+    const windSpin = 0.9 + pointer.x * 0.5 + fx.blizz * 4.2;
+    updateSpindrift(dt, windSpin);
+    snowUniforms.uDriftOff.value += windSpin * dt * 1.2;
+    snowUniforms.uDrift.value = 1 + 2.2 * fx.blizz;
+
+    /* свечи в окнах собора: мягкая неровная пульсация (±~8 %) */
+    const pulse = 1 + 0.05 * Math.sin(time * 1.7) * Math.sin(time * 0.63 + 1.1)
+                    + 0.03 * Math.sin(time * 4.3 + Math.sin(time * 1.9) * 2.0);
+    if (warmLight) warmLight.intensity = WARM_I * pulse;
+    if (warmSpill) warmSpill.material.opacity = WARM_SPILL * pulse;
+    if (warmLight) snowUniforms.uWarm.value = pulse;
 
     let alive = 0;
     for (let i = 0; i < DUST; i++) {
@@ -1851,7 +2200,6 @@ function init() {
     lastTs = ts;
     if (dt > 0.05) dt = 0.05;
     if (dt <= 0) dt = 0.016;
-    time += dt;
 
     fpsAcc += dt; fpsFrames++;
     if (fpsAcc >= 0.5) { fps = fpsFrames / fpsAcc; fpsAcc = 0; fpsFrames = 0; }
@@ -1872,7 +2220,7 @@ function init() {
   function reveal() {
     if (revealed) return;
     revealed = true;
-    renderer.shadowMap.needsUpdate = true;
+    refreshShadows();
     renderOnce();
     requestAnimationFrame(function () {
       canvas.classList.add('is-ready');
@@ -1921,6 +2269,13 @@ function init() {
           readyMs: models.readyMs || null,
           shed: shedAlive,
           shadowType: renderer.shadowMap.type,
+          shadowAuto: moonLight.shadow.autoUpdate,
+          shadowPending: moonLight.shadow.needsUpdate,
+          pixelRatio: renderer.getPixelRatio(),
+          grid: [SEG_X, SEG_Z],
+          blizz: Math.round(fx.blizz * 100) / 100,
+          clearT: Math.round(fx.clearT * 100) / 100,
+          warm: warmLight ? Math.round(warmLight.intensity * 100) / 100 : null,
           cam: [r2(camera.position.x), r2(camera.position.y)]
         };
       },
@@ -1995,8 +2350,20 @@ function init() {
         };
       },
       pulse: function (x, y, z, sx, sy, sz) {
-        pushBranch(new THREE.Vector3(x, y, z), new THREE.Vector3(sx || 0, sy || 0.4, sz || 0).normalize(), 1.0);
+        let best = null, bd = Infinity;
+        swayTrees.forEach(function (t) { const d = Math.hypot(t.ax - x, t.az - z); if (d < bd) { bd = d; best = t; } });
+        if (!best) return 'no-tree';
+        pushBranch(new THREE.Vector3(x, y, z), new THREE.Vector3(sx || 0, sy || 0.4, sz || 0).normalize(), 1.0, best);
         return 'ok';
+      },
+      blizzard: function (on) { return setBlizzard(on); },
+      clearTrails: function () { clearTrails(); return 'ok'; },
+      /* текущие углы пружин (рад) по слотам: проверка предела BRANCH_YAW */
+      bendInfo: function () {
+        return branchSlots.map(function (b, i) {
+          const amp = uBranchPosArr[i].w;
+          return { yaw: Math.round(amp * b.yaw * BRANCH_YAW * 10000) / 10000, pitch: Math.round(amp * b.pitch * BRANCH_PITCH * 10000) / 10000, age: Math.round(b.age * 100) / 100 };
+        }).filter(function (s) { return s.age < BRANCH_LIFE; });
       },
       /* экранная проекция мировой точки — для проверки кадрирования */
       project: function (x, y, z) {
@@ -2054,3 +2421,4 @@ function init() {
     };
   }
 }
+
