@@ -141,9 +141,9 @@ function init() {
   const maxAniso = renderer.capabilities.getMaxAnisotropy();
   const canMSAA = renderer.capabilities.isWebGL2 && !softGL;
   let aaRT = null, aaQuad = null, aaMat = null;
-  if (canMSAA) {
+  if (true) {
     aaRT = new THREE.WebGLRenderTarget(1, 1, {
-      type: THREE.HalfFloatType, samples: 4, depthBuffer: true, stencilBuffer: false,
+      type: THREE.HalfFloatType, samples: canMSAA ? 4 : 0, depthBuffer: true, stencilBuffer: false,
       minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter
     });
     var fxaaFrag = FXAAShader.fragmentShader;
