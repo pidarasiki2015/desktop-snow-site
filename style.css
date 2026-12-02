@@ -182,6 +182,7 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
   position: relative;
   height: 100vh;
   height: 100svh;
+  height: 100dvh;   /* iOS Safari: кнопки не прячутся под панелью браузера */
   overflow: hidden;
   isolation: isolate;
   background:
@@ -232,6 +233,7 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
   position: absolute;
   inset: 0;
   z-index: 2;
+  touch-action: pan-y;   /* палец скроллит страницу, горизонтальные свайпы рисуют след */
   display: block;
   width: 100%;
   height: 100%;
@@ -541,6 +543,48 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
   }
 }
 
+
+/* ---------------- Телефон: компактная шапка и типографика ---------------- */
+
+@media (max-width: 640px) {
+  :root { --nav-h: 56px; }
+
+  .nav-in { gap: 8px; padding: 0 14px; }
+  .logo { gap: 8px; font-size: 15px; }
+  .logo svg { width: 22px; height: 22px; }
+  .nav-links { display: none; }
+  .nav-right { gap: 8px; min-width: 0; }
+  .lang-btn { font-size: 11.5px; padding: 0 1px; }
+  .lang-btn + .lang-btn::before { margin: 0 3px; }
+  .btn-dl { height: 28px; padding: 0 10px; font-size: 12px; white-space: nowrap; }
+
+  .hero-inner { padding: calc(var(--nav-h) + 10px) 16px calc(96px + env(safe-area-inset-bottom, 0px)); }
+  .h1 { font-size: clamp(2rem, 8.5vw, 3.2rem); max-width: 18ch; }
+  .lead { font-size: 14px; max-width: 34ch; }
+  .badge { margin-bottom: 14px; font-size: 11px; }
+  .cta-row { gap: 8px; margin-top: 20px; flex-direction: column; align-items: stretch; }
+  .btn-primary, .btn-secondary { width: 100%; height: 44px; font-size: 14px; justify-content: center; }
+
+  .hero-actions {
+    right: calc(14px + env(safe-area-inset-right, 0px));
+    bottom: calc(14px + env(safe-area-inset-bottom, 0px));
+    gap: 6px;
+  }
+
+  /* мягкая тень под текстом: собор и ели остаются видны, но абзац читается */
+  .hero-inner::before {
+    content: '';
+    position: absolute;
+    inset: 8% -8% 20% -8%;
+    z-index: -1;
+    pointer-events: none;
+    background: radial-gradient(125% 85% at 50% 46%,
+      rgba(4, 8, 16, .58) 0%,
+      rgba(4, 8, 16, .34) 52%,
+      rgba(4, 8, 16, 0) 78%);
+  }
+  .lead { text-shadow: 0 1px 12px rgba(3, 7, 14, .55); }
+}
 
 @media (max-height: 640px) {
   .hero-inner { padding-bottom: 22vh; }

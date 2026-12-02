@@ -24,6 +24,9 @@ function init() {
   /* ---------------- детект программного рендерера ---------------- */
 
   let softGL = false;
+  /* мобильный профиль: узкий вьюпорт или тач-экран размером с телефон */
+  const isMobile = window.matchMedia('(max-width: 768px)').matches ||
+    (('ontouchstart' in window) && window.innerWidth <= 900);
   try {
     const probe = document.createElement('canvas');
     const pctx = probe.getContext('webgl2') || probe.getContext('webgl');
@@ -41,7 +44,7 @@ function init() {
   const renderer = new THREE.WebGLRenderer({
     canvas, antialias: !softGL, alpha: false, powerPreference: 'high-performance'
   });
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, softGL ? 1 : 1.5));
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, isMobile ? 1.25 : (softGL ? 1 : 1.5)));
   renderer.setClearColor(0x040a14, 1);
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 0.95;
@@ -133,15 +136,23 @@ function init() {
   camera.position.copy(CAM_BASE);
   camera.lookAt(0, 1.15, -14);
   const CAM_QUAT = camera.quaternion.clone();
+  /* портретная рамка: отодвигаемся и поднимаем взгляд, чтобы в кадр входили
+     собор на скале, края передних елей и открытое поле под текстом */
+  const CAM_PORTRAIT = new THREE.Vector3(-7.5, 4.4, 11.5);
+  const _pCam = camera.clone();
+  _pCam.position.copy(CAM_PORTRAIT);
+  _pCam.lookAt(-14.5, 2.6, -38);
+  const CAM_QUAT_P = _pCam.quaternion.clone();
+  let portraitMix = 0, portraitTarget = 0;
 
   /* ---------------- сглаживание: MSAA-таргет + ручной FXAA-проход ----------------
      Композер не используем: он в r160 дважды кодирует цвет (RT -> sRGB -> проход),
      из-за чего сцена выцветает. Здесь RT линейный, а ACES + sRGB применяются один раз
      в финальном FXAA-шейдере — тон совпадает с прежним кадром. */
   const maxAniso = renderer.capabilities.getMaxAnisotropy();
-  const canMSAA = renderer.capabilities.isWebGL2 && !softGL;
+  const canMSAA = renderer.capabilities.isWebGL2 && !softGL && !isMobile;
   let aaRT = null, aaQuad = null, aaMat = null;
-  if (true) {
+  if (!isMobile) {   /* телефон рендерим напрямую: AA на 3x Retina не нужен */
     aaRT = new THREE.WebGLRenderTarget(1, 1, {
       type: THREE.HalfFloatType, samples: canMSAA ? 4 : 0, depthBuffer: true, stencilBuffer: false,
       minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter
@@ -274,8 +285,8 @@ function init() {
 
   const NEAR_Z = 7.0, FAR_Z = -74.0;
   const FIELD_W = 150;
-  const SEG_X = softGL ? 240 : 400;
-  const SEG_Z = softGL ? 140 : 200;
+  const SEG_X = isMobile ? 200 : (softGL ? 240 : 400);
+  const SEG_Z = isMobile ? 200 : (softGL ? 140 : 200);
   /* столбцы сгущены к центру долины (там рисует курсор): ~0.12 м у центра против
      0.63 м при равномерной сетке, к боковым склонам ~1 м. uv.x = x / FIELD_W + 0.5 */
   const GRID_A = 0.3;
@@ -323,7 +334,7 @@ function init() {
 
   /* ---------------- симуляция следа на GPU (ping-pong) ---------------- */
 
-  const SIM = softGL ? 512 : 1024;
+  const SIM = (softGL || isMobile) ? 512 : 1024;   /* телефон: 512×512 хватает, экономит память */
   let simOK = true;
   let rtA = null, rtB = null;
   /* float-таргет убирает ступеньки квантования; если драйвер не умеет — HalfFloat */
@@ -2002,6 +2013,7 @@ function init() {
     /* редкие крупные боке у камеры: 3–8.5 м от объектива, не крупнее ~55 px */
     { n: softGL ? 14 : 38, extra: 1.6, min: [-6, 0.4, 0.5], size: [12, 6.0, 5.5], s: [0.08, 0.16], v: [0.25, 0.65], a: 0.12, fl: 0.05, bokeh: true }
   ];
+  if (isMobile) FALL_LAYERS.forEach(function (L) { L.n = Math.round(L.n * 0.5); });
   const flakes = [];
   (function buildSnowfall() {
     const rnd = rand(313);
@@ -2273,7 +2285,7 @@ function init() {
 
   function overUi(e) {
     return !!(e.target && e.target.closest &&
-      e.target.closest('a, button, input, select, textarea, .hero-pill, .nav, .cta-row'));
+      e.target.closest('a, button, input, select, textarea, .hero-actions, .hero-pill, .nav, .cta-row'));
   }
 
   function toNdc(cx, cy, rect) {
@@ -2378,7 +2390,7 @@ function init() {
     const rect = hero.getBoundingClientRect();
     const W = Math.max(320, Math.round(rect.width));
     const H = Math.max(280, Math.round(rect.height));
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, softGL ? 1 : 1.5));
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, isMobile ? 1.25 : (softGL ? 1 : 1.5)));
     renderer.setSize(W, H, false);
     if (aaRT) {
       const dpr = renderer.getPixelRatio();
@@ -2386,8 +2398,14 @@ function init() {
       aaMat.uniforms.resolution.value.set(1 / (W * dpr), 1 / (H * dpr));
     }
     camera.aspect = W / H;
-    camera.fov = W < 700 ? 58 : 46;
+    const portrait = (W / H) < 1.0;
+    portraitTarget = portrait ? 1 : 0;
+    portraitMix = portraitTarget;   /* без промежуточных кадров: кадр должен быть верным сразу */
+    camera.fov = portrait ? 64 : (W < 700 ? 58 : 46);
     camera.updateProjectionMatrix();
+    /* ставим позу сразу: в still-режиме и при повороте экрана кадр не ждёт анимации */
+    if (portrait) { camera.position.copy(CAM_PORTRAIT); camera.quaternion.copy(CAM_QUAT_P); }
+    else { camera.position.copy(CAM_BASE); camera.quaternion.copy(CAM_QUAT); }
     /* размер хлопьев осыпания в метрах → пиксели буфера */
     shedMat.uniforms.uPx.value = (H * renderer.getPixelRatio()) / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2));
     uHalfH.value = H * renderer.getPixelRatio() * 0.5;
@@ -2444,13 +2462,19 @@ function init() {
     simMat.uniforms.uClear.value = fx.clearT > 0 ? Math.min(1, fx.clearT / 0.35) : 0;
     scene.fog.density = FOG_DENSITY * (1 + 0.35 * fx.blizz);
 
+    if (portraitTarget > 0 || portraitMix > 0.001) {
+      portraitMix += (portraitTarget - portraitMix) * (1 - Math.exp(-dt * 4.5));
+    }
     if (!camFrozen) {
-      const tx = CAM_BASE.x + pointer.x * PARALLAX_X;
-      const ty = CAM_BASE.y + pointer.y * PARALLAX_Y;
+      const tx = CAM_BASE.x + (CAM_PORTRAIT.x - CAM_BASE.x) * portraitMix + pointer.x * PARALLAX_X;
+      const ty = CAM_BASE.y + (CAM_PORTRAIT.y - CAM_BASE.y) * portraitMix + pointer.y * PARALLAX_Y;
+      const tz = CAM_BASE.z + (CAM_PORTRAIT.z - CAM_BASE.z) * portraitMix;
       camera.position.x += (tx - camera.position.x) * 0.05;
       camera.position.y += (ty - camera.position.y) * 0.05;
+      camera.position.z += (tz - camera.position.z) * 0.05;
     }
-    camera.quaternion.copy(CAM_QUAT);
+    if (portraitMix > 0.001) camera.quaternion.slerpQuaternions(CAM_QUAT, CAM_QUAT_P, portraitMix);
+    else camera.quaternion.copy(CAM_QUAT);
 
     stepSim(dt);
 
