@@ -257,8 +257,8 @@ function init() {
 
   const NEAR_Z = 7.0, FAR_Z = -74.0;
   const FIELD_W = 150;
-  const SEG_X = softGL ? 220 : 384;
-  const SEG_Z = softGL ? 120 : 176;
+  const SEG_X = softGL ? 240 : 400;
+  const SEG_Z = softGL ? 140 : 200;
   /* столбцы сгущены к центру долины (там рисует курсор): ~0.12 м у центра против
      0.63 м при равномерной сетке, к боковым склонам ~1 м. uv.x = x / FIELD_W + 0.5 */
   const GRID_A = 0.3;
@@ -309,9 +309,13 @@ function init() {
   const SIM = softGL ? 512 : 1024;
   let simOK = true;
   let rtA = null, rtB = null;
+  /* float-таргет убирает ступеньки квантования; если драйвер не умеет — HalfFloat */
+  const canFloatRT = !!(renderer.capabilities && renderer.capabilities.isWebGL2 &&
+    renderer.extensions && renderer.extensions.has('EXT_color_buffer_float'));
+  const RT_TYPE = canFloatRT ? THREE.FloatType : THREE.HalfFloatType;
   try {
     const opts = {
-      type: THREE.HalfFloatType,
+      type: RT_TYPE,
       format: THREE.RGBAFormat,
       minFilter: THREE.LinearFilter,
       magFilter: THREE.LinearFilter,
@@ -335,7 +339,7 @@ function init() {
   const SEG_MAX = 8;
   const segBuf = [];
   for (let i = 0; i < SEG_MAX; i++) segBuf.push(new THREE.Vector4());
-  const CRATER_R = 0.65;   /* м */
+  const CRATER_R = 1.65;   /* м: в ~3.7 раза шире следа */
   const simMat = new THREE.ShaderMaterial({
     depthTest: false, depthWrite: false,
     defines: { SEG_MAX: SEG_MAX },
@@ -344,12 +348,12 @@ function init() {
       uSeg: { value: segBuf },
       uSegCount: { value: 0 },
       uCrater: { value: new THREE.Vector4(0, 0, 0, 0) },   /* xy: uv, z: активен, w: сила */
-      uRadius: { value: 0.0136 },
+      uRadius: { value: 0.0056 },
       uDepth: { value: 0.30 },
       uRim: { value: 0.075 },
       uCraterR: { value: CRATER_R / (NEAR_Z - FAR_Z) },
-      uCraterDepth: { value: 0.22 },
-      uCraterLip: { value: 0.06 },
+      uCraterDepth: { value: 0.90 },
+      uCraterLip: { value: 0.20 },
       /* заполнение: экспонента + постоянная скорость; борозда 0.30 м уходит за ~7.9 с,
          воронка 0.22 м — за ~6.8 с, равномерно, без «провала» в первую секунду */
       uFillTau: { value: 4.5 },
@@ -379,11 +383,21 @@ function init() {
       'void main(){',
       '  float h = texture2D(uPrev, vUv).r;',
       '  vec2 tx = vec2(uTexel);',
+      '  float gL = texture2D(uPrev, vUv + vec2(-tx.x, 0.0)).r;',
+      '  float gR = texture2D(uPrev, vUv + vec2(tx.x, 0.0)).r;',
+      '  float gD = texture2D(uPrev, vUv + vec2(0.0, -tx.y)).r;',
+      '  float gU = texture2D(uPrev, vUv + vec2(0.0, tx.y)).r;',
+      '  float gLD = texture2D(uPrev, vUv + vec2(-tx.x, -tx.y)).r;',
+      '  float gRD = texture2D(uPrev, vUv + vec2(tx.x, -tx.y)).r;',
+      '  float gLU = texture2D(uPrev, vUv + vec2(-tx.x, tx.y)).r;',
+      '  float gRU = texture2D(uPrev, vUv + vec2(tx.x, tx.y)).r;',
       '  float lap = (texture2D(uPrev, vUv + vec2(tx.x, 0.0)).r + texture2D(uPrev, vUv - vec2(tx.x, 0.0)).r',
       '             + texture2D(uPrev, vUv + vec2(0.0, tx.y)).r + texture2D(uPrev, vUv - vec2(0.0, tx.y)).r) * 0.25 - h;',
       /* каждый кадр, независимо от мыши: диффузия + заполнение к нулю
          d|h|/dt = -|h|/tau - rate (решение в замкнутом виде, не зависит от FPS) */
       '  h += lap * min(0.9, (uDiff + uClear * 0.6) * uDt * 60.0);',
+      '  float gauss = (h * 4.0 + (gL + gR + gD + gU) * 2.0 + (gLD + gRD + gLU + gRU)) / 16.0;',
+      '  h = mix(h, gauss, 0.18);',
       '  float c = uFillRate * uFillTau;',
       '  float a = max(0.0, (abs(h) + c) * exp(-uDt / uFillTau) - c);',
       '  a *= exp(-uDt * uClear * 3.0);',
@@ -490,7 +504,7 @@ function init() {
       [
         'vec3 transformed = vec3( position );',
         'vHmUv = uv;',
-        'float hDef = texture2D( uHm, uv ).r;',
+        'float hDef = clamp(texture2D( uHm, uv ).r, -0.85, 0.85);',
         'vDef = hDef;',
         'float edgeMask = smoothstep(0.05, 0.18, uv.x) * (1.0 - smoothstep(0.82, 0.95, uv.x)) * smoothstep(0.0, 0.015, uv.y) * (1.0 - smoothstep(0.82, 0.95, uv.y));',
         'transformed.y += hDef * uAmp * edgeMask;',
@@ -518,7 +532,7 @@ function init() {
         '{',
         /* 9 выборок на радиусе 1.75 текселя, ядро Собеля: сглаживание поперёк
            (1-2-1) и центральная разность вдоль — без ступенек текселей */
-        '  float tr = 1.75 * uSimTexel;',
+        '  float tr = 3.0 * uSimTexel;',
         '  float hC = texture2D(uHm, vHmUv).r;',
         '  float hL = texture2D(uHm, vHmUv + vec2(-tr, 0.0)).r, hR = texture2D(uHm, vHmUv + vec2(tr, 0.0)).r;',
         '  float hD = texture2D(uHm, vHmUv + vec2(0.0, -tr)).r, hU = texture2D(uHm, vHmUv + vec2(0.0, tr)).r;',
@@ -1726,7 +1740,7 @@ function init() {
 
   /* клик по снегу: 14–20 пылинок взлетают из воронки и оседают обратно */
   function spawnPuff(x, y, z) {
-    const n = 14 + Math.floor(Math.random() * 7);
+    const n = 35 + Math.floor(Math.random() * 11);
     for (let k = 0; k < n; k++) {
       const i = shedCur; shedCur = (shedCur + 1) % SHED;
       const i3 = i * 3;
@@ -1736,12 +1750,12 @@ function init() {
       shedPos[i3 + 1] = y + 0.05;
       shedPos[i3 + 2] = z + Math.sin(a) * 0.12;
       shedVel[i3] = Math.cos(a) * out;
-      shedVel[i3 + 1] = 1.1 + Math.random() * 1.5;
+      shedVel[i3 + 1] = 1.2 + Math.random() * 1.6;
       shedVel[i3 + 2] = Math.sin(a) * out;
       shedLife[i] = 4.0;
       shedDrag[i] = 1.6 + Math.random() * 1.0;     /* мелкая пыль: сильное сопротивление воздуха */
       shedSeed[i] = Math.random() * 100;
-      shedSize[i] = 0.03 + Math.random() * 0.045;
+      shedSize[i] = 0.04 + Math.random() * 0.09;
       shedAlpha[i] = 0.55 + Math.random() * 0.3;
       shedFade[i] = 0;
     }
@@ -2181,7 +2195,7 @@ function init() {
   const lastNdc = { x: null, y: null };
   /* очередь штампов на ближайший шаг симуляции */
   let segCount = 0;
-  const crater = { on: false, u: 0, v: 0, s: 1 };
+  const crater = { on: false, u: 0, v: 0, s: 1, age: 0, life: 0 };
   function queueSeg(ua, va, ub, vb) {
     if (segCount >= SEG_MAX) { segBuf[SEG_MAX - 1].z = ub; segBuf[SEG_MAX - 1].w = vb; return; }
     segBuf[segCount++].set(ua, va, ub, vb);
@@ -2256,6 +2270,7 @@ function init() {
     const uv = projectToSnow(nx, ny);
     if (!uv || !inStampZone(uv.u, uv.v)) return;
     crater.on = true; crater.u = uv.u; crater.v = uv.v; crater.s = 1;
+    crater.age = 0; crater.life = 7.5;
     spawnPuff(cursorPt.x, cursorPt.y, cursorPt.z);
   }
 
@@ -2360,7 +2375,14 @@ function init() {
     u.uPrev.value = simRead.texture;
     u.uDt.value = dt;
     u.uSegCount.value = segCount;
-    u.uCrater.value.set(crater.u, crater.v, crater.on ? 1 : 0, crater.s);
+    if (crater.life > 0) {
+      crater.age += dt;
+      const k = Math.max(0, 1 - crater.age / crater.life);
+      u.uCrater.value.set(crater.u, crater.v, k > 0.001 ? 1 : 0, k);
+      if (k <= 0.001) crater.life = 0;
+    } else {
+      u.uCrater.value.set(crater.u, crater.v, 0, 0);
+    }
     renderer.setRenderTarget(simWrite);
     renderer.render(simScene, simCam);
     renderer.setRenderTarget(null);
@@ -2538,6 +2560,15 @@ function init() {
         return 'ok';
       },
       setPointer: function (x, y) { pointer.x = x; pointer.y = y; return [x, y]; },
+      craterAt: function (x, z) {
+        const u = x / FIELD_W + 0.5, v = (z - NEAR_Z) / (FAR_Z - NEAR_Z);
+        if (!inStampZone(u, v)) return 'out';
+        crater.on = true; crater.u = u; crater.v = v; crater.s = 1;
+        crater.age = 0; crater.life = 7.5;
+        stepSim(0.016);
+        renderOnce();
+        return 'ok';
+      },
       freezeCamera: function (on) { camFrozen = !!on; camera.position.copy(CAM_BASE); camera.updateMatrixWorld(); return camFrozen; },
       /* продвинуть физику без RAF (детерминированные кадры для проверки) */
       advance: function (sec, noRender) {
