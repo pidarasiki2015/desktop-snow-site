@@ -106,6 +106,12 @@ function init() {
       '\t#else',
       '\t\tfloat fogFactor = smoothstep( fogNear, fogFar, vFogDepth );',
       '\t#endif',
+      /* слоистая дымка долины: стелется низко и копится с расстоянием, поэтому
+         ближние ели, средний план снега и собор с вершинами разделяются по глубине */
+      '\tfloat fogDistV = length( vFogWDir );',
+      '\tfloat fogPool = exp( - max( cameraPosition.y + vFogWDir.y, 0.0 ) / 4.5 );',
+      '\tfloat fogValley = ( 1.0 - exp( - fogDistV * 0.016 * fogPool ) ) * smoothstep( 25.0, 55.0, fogDistV );',
+      '\tfogFactor = 1.0 - ( 1.0 - fogFactor ) * ( 1.0 - 0.55 * fogValley );',
       '\t#ifdef FOG_MUL',
       '\t\tfogFactor *= FOG_MUL;',
       '\t#endif',
@@ -325,18 +331,30 @@ function init() {
 
   const simScene = new THREE.Scene();
   const simCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+  /* до 8 отрезков пути курсора за кадр (ломаная по всем событиям мыши) */
+  const SEG_MAX = 8;
+  const segBuf = [];
+  for (let i = 0; i < SEG_MAX; i++) segBuf.push(new THREE.Vector4());
+  const CRATER_R = 0.65;   /* м */
   const simMat = new THREE.ShaderMaterial({
     depthTest: false, depthWrite: false,
+    defines: { SEG_MAX: SEG_MAX },
     uniforms: {
       uPrev: { value: null },
-      uSegA: { value: new THREE.Vector2(0, 0) },
-      uSegB: { value: new THREE.Vector2(0, 0) },
-      uActive: { value: 0 },
+      uSeg: { value: segBuf },
+      uSegCount: { value: 0 },
+      uCrater: { value: new THREE.Vector4(0, 0, 0, 0) },   /* xy: uv, z: активен, w: сила */
       uRadius: { value: 0.0136 },
       uDepth: { value: 0.30 },
       uRim: { value: 0.075 },
-      uTau: { value: 3.4 },
-      uDiff: { value: 0.30 },
+      uCraterR: { value: CRATER_R / (NEAR_Z - FAR_Z) },
+      uCraterDepth: { value: 0.22 },
+      uCraterLip: { value: 0.06 },
+      /* заполнение: экспонента + постоянная скорость; борозда 0.30 м уходит за ~7.9 с,
+         воронка 0.22 м — за ~6.8 с, равномерно, без «провала» в первую секунду */
+      uFillTau: { value: 4.5 },
+      uFillRate: { value: 0.014 },
+      uDiff: { value: 0.04 },
       uDt: { value: 0.016 },
       uTexel: { value: 1 / SIM },
       uClear: { value: 0 },
@@ -345,15 +363,17 @@ function init() {
     vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }',
     fragmentShader: [
       'uniform sampler2D uPrev;',
-      'uniform vec2 uSegA; uniform vec2 uSegB;',
-      'uniform float uActive; uniform float uRadius; uniform float uDepth; uniform float uRim;',
-      'uniform float uTau; uniform float uDiff; uniform float uDt; uniform float uAspect;',
+      'uniform vec4 uSeg[SEG_MAX]; uniform int uSegCount; uniform vec4 uCrater;',
+      'uniform float uRadius; uniform float uDepth; uniform float uRim;',
+      'uniform float uCraterR; uniform float uCraterDepth; uniform float uCraterLip;',
+      'uniform float uFillTau; uniform float uFillRate;',
+      'uniform float uDiff; uniform float uDt; uniform float uAspect;',
       'uniform float uTexel; uniform float uClear;',
       'varying vec2 vUv;',
       /* расстояние до отрезка в координатах (u, v*aspect) */
       'float segDist(vec2 p, vec2 a, vec2 b) {',
       '  vec2 pa = p - a, ba = b - a;',
-      '  float h = clamp(dot(pa, ba) / max(dot(ba, ba), 1e-6), 0.0, 1.0);',
+      '  float h = clamp(dot(pa, ba) / max(dot(ba, ba), 1e-9), 0.0, 1.0);',
       '  return length(pa - ba * h);',
       '}',
       'void main(){',
@@ -361,24 +381,40 @@ function init() {
       '  vec2 tx = vec2(uTexel);',
       '  float lap = (texture2D(uPrev, vUv + vec2(tx.x, 0.0)).r + texture2D(uPrev, vUv - vec2(tx.x, 0.0)).r',
       '             + texture2D(uPrev, vUv + vec2(0.0, tx.y)).r + texture2D(uPrev, vUv - vec2(0.0, tx.y)).r) * 0.25 - h;',
-      /* диффузия и затухание на единицу времени, а не на кадр; uClear — плавный сброс следов */
+      /* каждый кадр, независимо от мыши: диффузия + заполнение к нулю
+         d|h|/dt = -|h|/tau - rate (решение в замкнутом виде, не зависит от FPS) */
       '  h += lap * min(0.9, (uDiff + uClear * 0.6) * uDt * 60.0);',
-      '  h *= exp(-uDt * (1.0 / uTau + uClear * 3.0));',
-      '  if (abs(h) < 0.0006) h = 0.0;',
-      /* вмятина: гауссов профиль вдоль капсулы, только новые сегменты */
-      '  if (uActive > 0.5) {',
-      '    vec2 p = vec2(vUv.x * uAspect, vUv.y);',
-      '    vec2 a = vec2(uSegA.x * uAspect, uSegA.y);',
-      '    vec2 b = vec2(uSegB.x * uAspect, uSegB.y);',
-      '    float d = segDist(p, a, b) / uRadius;',
-      '    float bmask = step(0.0039, vUv.x) * step(0.0039, vUv.y) * step(vUv.x, 0.9961) * step(vUv.y, 0.9961);',
-      /* мягкий колокол: гаусс, плавно обрезанный smoothstep — у штампа нет края */
-      '    float dent = -uDepth * exp(-d * d * 1.35) * (1.0 - smoothstep(1.3, 2.3, d)) * bmask;',
-      '    h = min(h, dent);',
-      /* пушистый валик снаружи борозды; вводится непрерывно (без порога h >= 0,
-         который давал ступеньки по краю старых следов) */
-      '    float rim = uRim * exp(-pow((d - 1.6) / 0.45, 2.0)) * smoothstep(0.9, 1.5, d) * bmask;',
-      '    h = mix(h, max(h, rim), smoothstep(-0.05, 0.0, h));',
+      '  float c = uFillRate * uFillTau;',
+      '  float a = max(0.0, (abs(h) + c) * exp(-uDt / uFillTau) - c);',
+      '  a *= exp(-uDt * uClear * 3.0);',
+      '  h = a < 0.0004 ? 0.0 : sign(h) * a;',
+      '  vec2 p = vec2(vUv.x * uAspect, vUv.y);',
+      '  float bmask = step(0.0039, vUv.x) * step(0.0039, vUv.y) * step(vUv.x, 0.9961) * step(vUv.y, 0.9961);',
+      /* штамп меняет снег только под кистью: вне неё h не трогаем
+         (раньше min(h, -0) и подъём к валику стирали старые следы по всему полю) */
+      '  if (uSegCount > 0) {',
+      '    float dm = 1e9;',
+      '    for (int i = 0; i < SEG_MAX; i++) {',
+      '      if (i >= uSegCount) break;',
+      '      dm = min(dm, segDist(p, uSeg[i].xy * vec2(uAspect, 1.0), uSeg[i].zw * vec2(uAspect, 1.0)));',
+      '    }',
+      '    float d = dm / uRadius;',
+      /* вдавленная середина: гаусс с плавным хвостом */
+      '    float carve = -uDepth * exp(-d * d * 1.35) * (1.0 - smoothstep(1.3, 2.3, d));',
+      '    h = mix(h, min(h, carve), smoothstep(0.002, 0.03, -carve) * bmask);',
+      /* выдавленный рыхлый валик по обе стороны; частично засыпает старые мелкие борозды */
+      '    float rimS = exp(-pow((d - 1.6) / 0.45, 2.0)) * smoothstep(0.9, 1.5, d) * bmask;',
+      '    h = mix(h, max(h, uRim * rimS), rimS * smoothstep(-0.06, 0.0, h));',
+      '  }',
+      /* клик: круглая чаша с мягким бортиком */
+      '  if (uCrater.z > 0.5) {',
+      '    float d = length(p - uCrater.xy * vec2(uAspect, 1.0)) / uCraterR;',
+      '    float q = max(0.0, 1.0 - d * d);',
+      '    float bowl = -uCraterDepth * uCrater.w * q * q;',
+      '    h = mix(h, min(h, bowl), smoothstep(0.002, 0.02, -bowl) * bmask);',
+      /* бортик шире текселя карты (0.15 м по x), иначе он теряется между отсчётами */
+      '    float lipS = exp(-pow((d - 1.18) / 0.34, 2.0)) * smoothstep(0.75, 1.05, d) * bmask;',
+      '    h = mix(h, max(h, uCraterLip * uCrater.w * lipS), lipS * smoothstep(-0.06, 0.0, h));',
       '  }',
       '  gl_FragColor = vec4(h, 0.0, 0.0, 1.0);',
       '}'
@@ -526,15 +562,29 @@ function init() {
       '#include <opaque_fragment>',
       [
         '{',
+        /* тени: глубокий индиго вместо серо-чёрного; освещённый луной снег — бледно-голубой */
         '  float shade = 1.0 - gMoonVis;',
-        '  outgoingLight += diffuseColor.rgb * vec3(0.006, 0.011, 0.022) * shade;',
-        '  outgoingLight *= mix(vec3(1.0), vec3(0.90, 0.96, 1.10), shade * 0.85);',
-        /* след: AO на дне утрамбованной борозды (глубина + вогнутость), холодный тон,
-           свежий рыхлый валик по краю чуть светлее */
+        '  outgoingLight += diffuseColor.rgb * vec3(0.007, 0.008, 0.026) * shade;',
+        '  outgoingLight *= mix(vec3(1.0), vec3(0.82, 0.84, 1.06), shade * 0.85);',
+        '  vec3 Vw = normalize(cameraPosition - vWPos);',
+        '  vec3 Lw = normalize(uLightDir);',
+        /* след: AO на дне утрамбованной борозды (глубина + вогнутость) в сине-индиговом тоне */
         '  float inGr = smoothstep(0.01, 0.24, -gHmC);',
         '  float concav = clamp(gHmLap * 16.0, 0.0, 1.0);',
-        '  outgoingLight *= (1.0 - 0.28 * inGr - 0.20 * concav) * mix(vec3(1.0), vec3(0.80, 0.90, 1.10), inGr);',
-        '  outgoingLight *= 1.0 + 0.10 * smoothstep(0.012, 0.06, gHmC);',
+        '  outgoingLight *= (1.0 - 0.30 * inGr - 0.22 * concav) * mix(vec3(1.0), vec3(0.76, 0.80, 1.08), inGr);',
+        /* выдавленный валик: чуть светлее и с лунным бликом на гребне */
+        '  float onRim = smoothstep(0.010, 0.055, gHmC);',
+        '  float rimLit = max(dot(gSnowNW, Lw), 0.0) * gMoonVis;',
+        '  float rimSheen = pow(max(dot(reflect(-Lw, gSnowNW), Vw), 0.0), 6.0);',
+        '  outgoingLight *= 1.0 + 0.10 * onRim;',
+        '  outgoingLight += vec3(0.62, 0.72, 0.92) * onRim * rimLit * (0.035 + 0.10 * rimSheen);',
+        /* гребни сугробов: тонкий холодный контровой блик там, где склон смотрит на луну
+           под скользящим взглядом (только ближний и средний план) */
+        '  float dcamR = length(cameraPosition - vWPos);',
+        '  float slope = smoothstep(0.03, 0.14, 1.0 - gSnowNW.y);',
+        '  float fres = pow(1.0 - clamp(dot(gSnowNW, Vw), 0.0, 1.0), 3.0);',
+        '  float crest = slope * fres * rimLit * (1.0 - smoothstep(18.0, 45.0, dcamR));',
+        '  outgoingLight += vec3(0.58, 0.70, 0.95) * crest * 0.10;',
         /* позёмка: вытянутые по ветру полосы снежной пыли скользят по насту,
            ловят луну и (у собора) тёплый свет окон */
         '  float dcamS = length(cameraPosition - vWPos);',
@@ -579,7 +629,7 @@ function init() {
       ].join('\n')
     );
   };
-  snowMat.customProgramCacheKey = function () { return 'snow-standard-v3'; };
+  snowMat.customProgramCacheKey = function () { return 'snow-standard-v4'; };
 
   snowUniforms.uHm.value = simRead.texture;
 
@@ -940,9 +990,26 @@ function init() {
     '#define CLEAR_R ' + CLEAR_R.toFixed(3),
     'uniform vec4 uSnowClear[CLEAR_N];',
     'uniform int uClearCount;',
+    'uniform vec3 uMoonW;',
     'varying vec3 vWorldPosP;',
     'varying vec3 vWNrm;',
     'varying vec2 vTreeRY;'
+  ].join('\n');
+
+  /* холодный контровой свет луны по силуэтам лап: тонкая кромка там, где лапа
+     уходит от взгляда и смотрит в сторону луны; снежные кромки ярче, дальние ели
+     без кромки (иначе искрит) */
+  const PINE_RIM = [
+    '{',
+    '  vec3 Vv = normalize(vViewPosition);',
+    '  vec3 Lv = normalize((viewMatrix * vec4(uMoonW, 0.0)).xyz);',
+    '  float fres = pow(1.0 - clamp(dot(normal, Vv), 0.0, 1.0), 2.5);',
+    '  float toMoon = smoothstep(-0.15, 0.65, dot(normal, Lv));',
+    '  float snowy = 0.35 + 0.65 * smoothstep(0.15, 0.55, dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114)));',
+    '  float distF = 1.0 - smoothstep(18.0, 55.0, length(vViewPosition));',
+    '  outgoingLight += vec3(0.58, 0.70, 0.95) * fres * toMoon * snowy * distF * 0.30;',
+    '}',
+    '#include <opaque_fragment>'
   ].join('\n');
 
   const PINE_FRAG_MAIN = [
@@ -990,9 +1057,12 @@ function init() {
       shader.vertexShader = PINE_VERT_PARS + '\n' + shader.vertexShader
         .replace('#include <beginnormal_vertex>', PINE_NRM_MAIN)
         .replace('#include <begin_vertex>', PINE_VERT_MAIN);
-      shader.fragmentShader = PINE_FRAG_PARS + '\n' + shader.fragmentShader.replace('#include <map_fragment>', PINE_FRAG_MAIN);
+      shader.fragmentShader = PINE_FRAG_PARS + '\n' + shader.fragmentShader
+        .replace('#include <map_fragment>', PINE_FRAG_MAIN)
+        .replace('#include <opaque_fragment>', PINE_RIM);
+      shader.uniforms.uMoonW = { value: MOON_DIR };
     };
-    mat.customProgramCacheKey = function () { return 'pineSpringV3'; };
+    mat.customProgramCacheKey = function () { return 'pineSpringV4'; };
     mat.needsUpdate = true;
     return mat;
   }
@@ -1227,25 +1297,47 @@ function init() {
     m.color.set(CLIFF_TINT);
     m.roughness = 0.90;
     m.onBeforeCompile = function (shader) {
-      shader.fragmentShader = shader.fragmentShader.replace('#include <map_fragment>', [
-        '#ifdef USE_MAP',
-        '  vec4 sampledDiffuseColor = texture2D( map, vMapUv );',
-        '  float texL = dot( sampledDiffuseColor.rgb, vec3( 0.2126, 0.7152, 0.0722 ) );',
-        '  diffuseColor.rgb *= vec3( texL * ' + g.toFixed(3) + ' );',
-        '#endif'
-      ].join('\n')).replace('#include <opaque_fragment>', [
-        /* тёплый отсвет окон на сланце читается как бурая грязь: яркость та же, тон холодный */
-        'outgoingLight = mix( outgoingLight, vec3( dot( outgoingLight, vec3( 0.2126, 0.7152, 0.0722 ) ) ) * vec3( 0.86, 0.95, 1.12 ), 0.75 );',
-        '#include <opaque_fragment>'
+      shader.uniforms.uWarmPos = { value: warmSrcPos };
+      shader.uniforms.uWarm = snowUniforms.uWarm;
+      shader.vertexShader = 'varying vec3 vCliffW;\n' + shader.vertexShader.replace('#include <project_vertex>', [
+        '#include <project_vertex>',
+        'vCliffW = ( modelMatrix * vec4( transformed, 1.0 ) ).xyz;'
       ].join('\n'));
+      shader.fragmentShader = 'uniform vec3 uWarmPos;\nuniform float uWarm;\nvarying vec3 vCliffW;\n' + shader.fragmentShader
+        .replace('#include <map_fragment>', [
+          '#ifdef USE_MAP',
+          '  vec4 sampledDiffuseColor = texture2D( map, vMapUv );',
+          '  float texL = dot( sampledDiffuseColor.rgb, vec3( 0.2126, 0.7152, 0.0722 ) );',
+          '  diffuseColor.rgb *= vec3( texL * ' + g.toFixed(3) + ' );',
+          '#endif'
+        ].join('\n'))
+        /* общий точечный свет окон на скале давал широкую бурую заливку: здесь он
+           выключен и заменён локальным янтарным пятном у самых окон */
+        .replace('#include <lights_fragment_begin>', THREE.ShaderChunk.lights_fragment_begin
+          .replace('#if ( NUM_POINT_LIGHTS > 0 ) && defined( RE_Direct )', '#if 0'))
+        .replace('#include <opaque_fragment>', [
+          /* лунный и небесный свет — холодный сланец */
+          'outgoingLight = mix( outgoingLight, vec3( dot( outgoingLight, vec3( 0.2126, 0.7152, 0.0722 ) ) ) * vec3( 0.86, 0.95, 1.12 ), 0.75 );',
+          /* тёплый свет витражей: быстро гаснет с расстоянием, ярче на гранях к окнам
+             и на снежных уступах (светлое альбедо) */
+          '{',
+          '  vec3 toL = uWarmPos - vCliffW;',
+          '  float dl = length(toL);',
+          '  vec3 nWc = normalize((vec4(normal, 0.0) * viewMatrix).xyz);',
+          '  float facing = 0.30 + 0.70 * max(dot(nWc, toL / max(dl, 1e-3)), 0.0);',
+          '  float fall = exp(-dl * dl / 40.0);',
+          '  outgoingLight += diffuseColor.rgb * vec3(1.0, 0.60, 0.28) * (0.80 * uWarm * fall * facing);',
+          '}',
+          '#include <opaque_fragment>'
+        ].join('\n'));
     };
-    m.customProgramCacheKey = function () { return 'slateCliffV2:' + g; };
+    m.customProgramCacheKey = function () { return 'slateCliffV3:' + g; };
     m.needsUpdate = true;
   }
 
   /* тёплый свет окон собора (задаётся при загрузке, пульсирует в stepLogic) */
-  const WARM_I = 30, WARM_SPILL = 0.55;
-  let warmLight = null, warmSpill = null;
+  const WARM_I = 30, WARM_SPILL = 0.55, WARM_GLOW = 0.42;
+  let warmLight = null, warmSpill = null, warmGlow = null;
   const warmSrcPos = new THREE.Vector3(0, -999, 0);   /* окна собора в мире: для позёмки */
 
   const modelLoads = [
@@ -1357,6 +1449,20 @@ function init() {
       /* позёмка у подножия ловит тот же тёплый свет */
       snowUniforms.uWarmPos.value.copy(spill.position);
       snowUniforms.uWarm.value = 1;
+
+      /* свет витражей, рассеянный в морозной дымке: мягкий янтарный ореол чуть ниже
+         окон, стоит на 80 % пути от камеры к окнам — ложится на скалу под собором,
+         а ближние ели его закрывают */
+      const toWin = warmSrcPos.clone().sub(CAM_BASE);
+      const glow = new THREE.Sprite(new THREE.SpriteMaterial({
+        map: radialTex(128, [[0, 'rgba(255, 176, 96, 0.60)'], [0.32, 'rgba(255, 146, 64, 0.22)'], [0.7, 'rgba(255, 128, 48, 0.05)'], [1, 'rgba(255, 120, 40, 0)']]),
+        transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, opacity: WARM_GLOW, fog: false
+      }));
+      glow.position.copy(CAM_BASE).addScaledVector(toWin, 0.8);
+      glow.position.y -= 1.0;
+      glow.scale.set(15 * 0.8, 12 * 0.8, 1);
+      scene.add(glow);
+      warmGlow = glow;
     }),
 
     /* ---------- горный хребет на горизонте ---------- */
@@ -1618,6 +1724,30 @@ function init() {
     shedDirty = true;
   }
 
+  /* клик по снегу: 14–20 пылинок взлетают из воронки и оседают обратно */
+  function spawnPuff(x, y, z) {
+    const n = 14 + Math.floor(Math.random() * 7);
+    for (let k = 0; k < n; k++) {
+      const i = shedCur; shedCur = (shedCur + 1) % SHED;
+      const i3 = i * 3;
+      const a = Math.random() * Math.PI * 2;
+      const out = 0.4 + Math.random() * 0.9;
+      shedPos[i3] = x + Math.cos(a) * 0.12;
+      shedPos[i3 + 1] = y + 0.05;
+      shedPos[i3 + 2] = z + Math.sin(a) * 0.12;
+      shedVel[i3] = Math.cos(a) * out;
+      shedVel[i3 + 1] = 1.1 + Math.random() * 1.5;
+      shedVel[i3 + 2] = Math.sin(a) * out;
+      shedLife[i] = 4.0;
+      shedDrag[i] = 1.6 + Math.random() * 1.0;     /* мелкая пыль: сильное сопротивление воздуха */
+      shedSeed[i] = Math.random() * 100;
+      shedSize[i] = 0.03 + Math.random() * 0.045;
+      shedAlpha[i] = 0.55 + Math.random() * 0.3;
+      shedFade[i] = 0;
+    }
+    shedDirty = true;
+  }
+
   function updateShed(dt) {
     if (!shedAlive && !shedDirty) return;
     let alive = 0;
@@ -1745,41 +1875,135 @@ function init() {
     return 1;
   }
 
-  /* ---------------- снегопад: три слоя точек ---------------- */
+  /* ---------------- снегопад: слои на GPU ---------------- */
 
-  /* в штиль видна базовая часть хлопьев; «Метель» плавно открывает остальные */
-  const FL = softGL ? [260, 200, 110] : [700, 450, 250];
-  const FL_EXTRA = 1.6;
+  /* позиции считаются в вершинном шейдере из зерна и накопленных сносов ветра
+     и падения: каждый кадр в буферы ничего не пишется. Три слоя дают глубину:
+     редкие крупные «боке» у камеры, чёткие хлопья среднего плана, мелкая
+     дальняя пыль. Цвет: тёплый янтарь у окон собора, холодное серебро луны
+     в остальной долине, ярче против луны (рассеяние вперёд). */
+  const fallU = {
+    uTime: uSceneTime,
+    uFall: { value: 0 },
+    uWind: { value: 0 },
+    uSway: { value: 1 },
+    uPx: shedMat.uniforms.uPx,
+    uWarmPos: { value: warmSrcPos },
+    uWarm: snowUniforms.uWarm,
+    uMoon: { value: MOON_DIR }
+  };
+  const FALL_VERT = [
+    'attribute vec4 aSeed;',          /* xyz: место в объёме 0..1, w: случайное */
+    'attribute vec2 aProp;',          /* x: размер (м), y: множитель скорости */
+    'uniform float uTime; uniform float uFall; uniform float uWind; uniform float uSway; uniform float uPx;',
+    'uniform vec3 uWarmPos; uniform float uWarm; uniform vec3 uMoon;',
+    'uniform vec3 uBoxMin; uniform vec3 uBoxSize; uniform float uAlpha; uniform float uFlutter;',
+    'varying float vA; varying vec3 vCol;',
+    'void main(){',
+    '  float spd = aProp.y;',
+    '  float ph = aSeed.w * 6.2831853;',
+    '  float y = uBoxSize.y - mod(aSeed.y * uBoxSize.y + uFall * spd, uBoxSize.y);',
+    '  vec3 p = uBoxMin + vec3(aSeed.x * uBoxSize.x, y, aSeed.z * uBoxSize.z);',
+    /* турбулентность: два несоизмеримых синусных поля по пространству и времени
+       (дешёвый «завиток»), плюс быстрое кружение самой снежинки */
+    '  vec2 sw = vec2(sin(uTime * 0.9 * spd + p.y * 0.55 + ph) + 0.5 * sin(uTime * 2.1 + p.z * 0.8 + ph * 1.7),',
+    '                 cos(uTime * 0.7 * spd + p.y * 0.43 + ph * 1.3) + 0.5 * cos(uTime * 1.7 + p.x * 0.6 + ph));',
+    '  p.x += uWind * (0.7 + 0.3 * spd) + sw.x * 0.22 * uSway;',
+    '  p.z += sw.y * 0.16 * uSway;',
+    '  p.x += uFlutter * sin(uTime * 3.1 * spd + ph * 3.0);',
+    '  p.z += uFlutter * cos(uTime * 2.7 * spd + ph * 2.0);',
+    '  float rx = mod(p.x - uBoxMin.x, uBoxSize.x);',
+    '  p.x = uBoxMin.x + rx;',
+    '  vec4 mv = modelViewMatrix * vec4(p, 1.0);',
+    '  float d = -mv.z;',
+    '  float sz = aProp.x * uPx / max(d, 0.3);',
+    '  gl_PointSize = clamp(sz, 1.0, 110.0);',
+    /* мельче 1.5 px — гасим яркость, а не мерцаем */
+    '  float sub = clamp(sz / 1.5, 0.0, 1.0);',
+    '  float edge = smoothstep(0.0, 1.2, y) * (1.0 - smoothstep(uBoxSize.y - 2.0, uBoxSize.y, y))',
+    '             * smoothstep(0.0, 0.08, rx / uBoxSize.x) * (1.0 - smoothstep(0.92, 1.0, rx / uBoxSize.x));',
+    '  float near = smoothstep(0.7, 1.8, d);',
+    '  float haze = 1.0 - 0.75 * smoothstep(25.0, 95.0, d);',
+    '  vec3 wv = p - uWarmPos;',
+    '  float warm = clamp(uWarm * exp(-dot(wv, wv) / 70.0), 0.0, 0.85);',
+    '  float fwd = pow(max(dot(normalize(p - cameraPosition), uMoon), 0.0), 4.0);',
+    '  vCol = mix(vec3(0.78, 0.86, 0.98) * (1.0 + 0.18 * fwd), vec3(1.0, 0.70, 0.40), warm);',
+    '  vA = uAlpha * sub * edge * near * haze * (0.75 + 0.25 * aSeed.w) * (1.0 + 0.6 * fwd + 0.8 * warm);',
+    '  gl_Position = projectionMatrix * mv;',
+    '}'
+  ].join('\n');
+  const FALL_FRAG = [
+    'varying float vA; varying vec3 vCol;',
+    'void main(){',
+    '  vec2 uv = gl_PointCoord - 0.5;',
+    '  float r = length(uv);',
+    '#ifdef BOKEH',
+    /* расфокус: ровный диск со слегка светлым краем */
+    '  float a = smoothstep(0.5, 0.40, r) * (0.82 + 0.18 * smoothstep(0.22, 0.44, r));',
+    '#else',
+    '  float a = exp(-r * r * 18.0);',
+    '#endif',
+    '  gl_FragColor = vec4(vCol, a * vA);',
+    '  #include <tonemapping_fragment>',
+    '  #include <colorspace_fragment>',
+    '}'
+  ].join('\n');
+
+  const FALL_LAYERS = [
+    /* чёткие хлопья среднего плана */
+    { n: softGL ? 420 : 1100, extra: 1.7, min: [-40, 0, -48], size: [80, 22, 52], s: [0.045, 0.10], v: [0.6, 1.6], a: 0.62, fl: 0.035 },
+    /* мелкая дальняя пыль: глубина долины */
+    { n: softGL ? 240 : 650, extra: 1.5, min: [-60, 0, -82], size: [120, 30, 36], s: [0.09, 0.17], v: [0.5, 1.2], a: 0.42, fl: 0.0 },
+    /* редкие крупные боке у камеры: 3–8.5 м от объектива, не крупнее ~55 px */
+    { n: softGL ? 14 : 38, extra: 1.6, min: [-6, 0.4, 0.5], size: [12, 6.0, 5.5], s: [0.08, 0.16], v: [0.25, 0.65], a: 0.12, fl: 0.05, bokeh: true }
+  ];
   const flakes = [];
   (function buildSnowfall() {
-    const sizes = [0.07, 0.11, 0.17];
-    const opacity = [0.6, 0.58, 0.5];
     const rnd = rand(313);
-    for (let li = 0; li < 3; li++) {
-      const n = Math.round(FL[li] * FL_EXTRA);
-      const pos = new Float32Array(n * 3);
-      const vel = new Float32Array(n);
+    FALL_LAYERS.forEach(function (L) {
+      const n = Math.round(L.n * L.extra);
+      const seed = new Float32Array(n * 4);
+      const prop = new Float32Array(n * 2);
       for (let i = 0; i < n; i++) {
-        pos[i * 3] = (rnd() - 0.5) * 54;
-        pos[i * 3 + 1] = rnd() * 20;
-        pos[i * 3 + 2] = -46 + rnd() * 54;
-        vel[i] = 0.55 + rnd() * 1.5;
+        seed[i * 4] = rnd(); seed[i * 4 + 1] = rnd(); seed[i * 4 + 2] = rnd(); seed[i * 4 + 3] = rnd();
+        prop[i * 2] = L.s[0] + Math.pow(rnd(), 1.7) * (L.s[1] - L.s[0]);
+        prop[i * 2 + 1] = L.v[0] + rnd() * (L.v[1] - L.v[0]);
       }
       const g = new THREE.BufferGeometry();
-      g.setAttribute('position', new THREE.BufferAttribute(pos, 3).setUsage(THREE.DynamicDrawUsage));
-      g.setDrawRange(0, FL[li]);
-      const mat = new THREE.PointsMaterial({
-        size: sizes[li],
-        map: radialTex(48, [[0, 'rgba(255,255,255,1)'], [0.5, 'rgba(255,255,255,0.22)'], [1, 'rgba(255,255,255,0)']]),
-        transparent: true, opacity: opacity[li], depthWrite: false,
-        sizeAttenuation: true, color: 0xdceaff
+      /* position не используется шейдером, но нужен three для числа вершин */
+      g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(n * 3), 3));
+      g.setAttribute('aSeed', new THREE.BufferAttribute(seed, 4));
+      g.setAttribute('aProp', new THREE.BufferAttribute(prop, 2));
+      g.setDrawRange(0, L.n);
+      const mat = new THREE.ShaderMaterial({
+        transparent: true, depthWrite: false,
+        defines: L.bokeh ? { BOKEH: 1 } : {},
+        uniforms: Object.assign({
+          uBoxMin: { value: new THREE.Vector3(L.min[0], L.min[1], L.min[2]) },
+          uBoxSize: { value: new THREE.Vector3(L.size[0], L.size[1], L.size[2]) },
+          uAlpha: { value: L.a },
+          uFlutter: { value: L.fl }
+        }, fallU),
+        vertexShader: FALL_VERT,
+        fragmentShader: FALL_FRAG
       });
       const pts = new THREE.Points(g, mat);
       pts.frustumCulled = false;
       scene.add(pts);
-      flakes.push({ pos: pos, vel: vel, geo: g, mat: mat, op: opacity[li], base: FL[li], n: n });
-    }
+      flakes.push({ geo: g, mat: mat, a: L.a, base: L.n, n: n });
+    });
   })();
+
+  function updateSnowfall(dt) {
+    fallU.uFall.value += (1 + 1.3 * fx.blizz) * dt;
+    fallU.uWind.value += (pointer.x * 0.2 + fx.blizz * 3.2) * dt * 1.6;
+    fallU.uSway.value = 1 + 2.2 * fx.blizz;
+    for (let i = 0; i < flakes.length; i++) {
+      const f = flakes[i];
+      f.geo.setDrawRange(0, f.base + Math.round((f.n - f.base) * fx.blizz));
+      f.mat.uniforms.uAlpha.value = f.a * (1 + 0.3 * fx.blizz);
+    }
+  }
 
   /* ---------------- позёмка: ветровой снег у самой поверхности ---------------- */
 
@@ -1955,9 +2179,13 @@ function init() {
   const cursorPt = new THREE.Vector3();
   let prevUv = null;
   const lastNdc = { x: null, y: null };
-  let hasSegment = false;
-  const segA = new THREE.Vector2(0, 0);
-  const segB = new THREE.Vector2(0, 0);
+  /* очередь штампов на ближайший шаг симуляции */
+  let segCount = 0;
+  const crater = { on: false, u: 0, v: 0, s: 1 };
+  function queueSeg(ua, va, ub, vb) {
+    if (segCount >= SEG_MAX) { segBuf[SEG_MAX - 1].z = ub; segBuf[SEG_MAX - 1].w = vb; return; }
+    segBuf[segCount++].set(ua, va, ub, vb);
+  }
 
   const rayDir = new THREE.Vector3();
   const rayTmp = new THREE.Vector3();
@@ -1990,58 +2218,89 @@ function init() {
     };
   }
 
-  /* pointermove (мышь 1000 Гц даёт десятки событий на кадр) только запоминает
-     последнюю точку; проекция на снег, штамп следа и луч в ели — раз за кадр */
-  const pending = { has: false, x: 0, y: 0, cut: false, down: false, dx: 0, dy: 0 };
+  /* pointermove (мышь 1000 Гц даёт десятки событий на кадр) только копит путь;
+     проекция на снег, штамп следа и луч в ели — раз за кадр, по всей ломаной
+     кадра (до SEG_MAX отрезков), поэтому быстрый взмах даёт сплошную борозду */
+  const pending = { pts: [], cut: false, down: null };
 
   function overUi(e) {
-    return !!(e.target && e.target.closest && e.target.closest('a, button, input, select, textarea'));
+    return !!(e.target && e.target.closest &&
+      e.target.closest('a, button, input, select, textarea, .hero-pill, .nav, .cta-row'));
   }
 
+  function toNdc(cx, cy, rect) {
+    return { x: ((cx - rect.left) / rect.width) * 2 - 1, y: -((cy - rect.top) / rect.height) * 2 + 1 };
+  }
+
+  /* в обработчике только сырые клиентские координаты: раскладка и пересчёт в NDC —
+     один раз за кадр в processPointer */
   function onMove(e) {
-    if (overUi(e)) { pending.cut = true; pending.has = false; return; }
-    const rect = canvas.getBoundingClientRect();
-    pending.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
-    pending.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
-    pending.has = true;
+    if (overUi(e)) { pending.cut = true; pending.pts.length = 0; return; }
+    const co = e.getCoalescedEvents ? e.getCoalescedEvents() : null;
+    if (co && co.length > 1) {
+      for (let i = 0; i < co.length; i++) {
+        if (pending.pts.length >= 128) pending.pts.splice(2, 2);   /* прорежаем середину, конец пути точный */
+        pending.pts.push(co[i].clientX, co[i].clientY);
+      }
+    } else {
+      if (pending.pts.length >= 128) pending.pts.splice(2, 2);
+      pending.pts.push(e.clientX, e.clientY);
+    }
     pointer.inside = true;
+  }
+
+  /* левая кнопка по снегу: круглая воронка с бортиком и облачко пыли;
+     если луч сначала задевает ель — это касание ели, воронки нет */
+  function pressAt(nx, ny) {
+    if (touchPines(nx, ny, 0.02, -0.02, 2.6)) return;
+    const uv = projectToSnow(nx, ny);
+    if (!uv || !inStampZone(uv.u, uv.v)) return;
+    crater.on = true; crater.u = uv.u; crater.v = uv.v; crater.s = 1;
+    spawnPuff(cursorPt.x, cursorPt.y, cursorPt.z);
   }
 
   function processPointer() {
     if (pending.cut) { pending.cut = false; prevUv = null; lastNdc.x = null; lastNdc.y = null; }
-    if (pending.down) { pending.down = false; touchPines(pending.dx, pending.dy, 0.02, -0.02, 2.6); }
-    if (!pending.has) return;
-    pending.has = false;
-    const nx = pending.x, ny = pending.y;
-    pointer.x = nx;
-    pointer.y = ny;
-
-    const dxp = lastNdc.x == null ? 0 : nx - lastNdc.x;
-    const dyp = lastNdc.y == null ? 0 : ny - lastNdc.y;
-    lastNdc.x = nx; lastNdc.y = ny;
-    touchPines(nx, ny, dxp, dyp, 1);
-
-    const uv = projectToSnow(nx, ny);
-    if (!uv || !inStampZone(uv.u, uv.v)) { prevUv = null; return; }
-
-    /* один отрезок на кадр покрывает всё движение за кадр — без разрывов следа */
-    if (prevUv && simOK) {
-      segA.set(prevUv.u, prevUv.v);
-      segB.set(uv.u, uv.v);
-      hasSegment = true;
-      spawnDust(cursorPt.x, cursorPt.y, cursorPt.z, 2);
+    if (!pending.down && !pending.pts.length) return;
+    const rect = canvas.getBoundingClientRect();
+    if (pending.down) {
+      const d = toNdc(pending.down[0], pending.down[1], rect);
+      pending.down = null;
+      pressAt(d.x, d.y);
     }
-    prevUv = uv;
+    const n = pending.pts.length >> 1;   /* пары clientX, clientY */
+    if (!n) return;
+    const last = toNdc(pending.pts[2 * n - 2], pending.pts[2 * n - 1], rect);
+    pointer.x = last.x;
+    pointer.y = last.y;
+
+    const step = Math.max(1, Math.ceil(n / SEG_MAX));
+    let drew = false;
+    for (let j = step - 1; ; j += step) {
+      const k = Math.min(j, n - 1);
+      const pt = toNdc(pending.pts[2 * k], pending.pts[2 * k + 1], rect);
+      const dxp = lastNdc.x == null ? 0 : pt.x - lastNdc.x;
+      const dyp = lastNdc.y == null ? 0 : pt.y - lastNdc.y;
+      lastNdc.x = pt.x; lastNdc.y = pt.y;
+      touchPines(pt.x, pt.y, dxp, dyp, 1);
+      const uv = projectToSnow(pt.x, pt.y);
+      if (uv && inStampZone(uv.u, uv.v)) {
+        if (prevUv) { queueSeg(prevUv.u, prevUv.v, uv.u, uv.v); drew = true; }
+        prevUv = uv;
+      } else {
+        prevUv = null;
+      }
+      if (k >= n - 1) break;
+    }
+    pending.pts.length = 0;
+    if (drew) spawnDust(cursorPt.x, cursorPt.y, cursorPt.z, 2);
   }
 
   hero.addEventListener('pointermove', onMove, { passive: true });
-  hero.addEventListener('pointerleave', function () { pending.cut = true; pending.has = false; pointer.inside = false; }, { passive: true });
+  hero.addEventListener('pointerleave', function () { pending.cut = true; pending.pts.length = 0; pointer.inside = false; }, { passive: true });
   hero.addEventListener('pointerdown', function (e) {
-    if (overUi(e)) return;
-    const rect = canvas.getBoundingClientRect();
-    pending.dx = ((e.clientX - rect.left) / rect.width) * 2 - 1;
-    pending.dy = -((e.clientY - rect.top) / rect.height) * 2 + 1;
-    pending.down = true;
+    if (e.button !== 0 || overUi(e)) return;
+    pending.down = [e.clientX, e.clientY];
   }, { passive: true });
 
   /* ---------------- панель: «Сбросить следы» и «Метель» ---------------- */
@@ -2094,19 +2353,21 @@ function init() {
   let logicMs = 0;
   let camFrozen = false;   /* только debug: стабильный кадр для сравнения снимков */
 
+  /* шаг симуляции идёт каждый кадр (заполнение следов), штампы — только если есть */
   function stepSim(dt) {
-    if (!simOK) return;
-    simMat.uniforms.uPrev.value = simRead.texture;
-    simMat.uniforms.uDt.value = dt;
-    simMat.uniforms.uActive.value = hasSegment ? 1 : 0;
-    simMat.uniforms.uSegA.value.copy(segA);
-    simMat.uniforms.uSegB.value.copy(segB);
+    if (!simOK) { segCount = 0; crater.on = false; return; }
+    const u = simMat.uniforms;
+    u.uPrev.value = simRead.texture;
+    u.uDt.value = dt;
+    u.uSegCount.value = segCount;
+    u.uCrater.value.set(crater.u, crater.v, crater.on ? 1 : 0, crater.s);
     renderer.setRenderTarget(simWrite);
     renderer.render(simScene, simCam);
     renderer.setRenderTarget(null);
     const tmp = simRead; simRead = simWrite; simWrite = tmp;
     snowUniforms.uHm.value = simRead.texture;
-    hasSegment = false;
+    segCount = 0;
+    crater.on = false;
   }
 
   function stepLogic(dt) {
@@ -2132,27 +2393,7 @@ function init() {
 
     stepSim(dt);
 
-    const windX = pointer.x * 0.2 + fx.blizz * 3.2;
-    const fall = 1 + 1.3 * fx.blizz;
-    const sway = 0.05 * (1 + 3 * fx.blizz);
-    for (let li = 0; li < flakes.length; li++) {
-      const f = flakes[li];
-      const nDraw = f.base + Math.round((f.n - f.base) * fx.blizz);
-      f.geo.setDrawRange(0, nDraw);
-      for (let i = 0; i < nDraw; i++) {
-        const i3 = i * 3;
-        f.pos[i3] += (windX + Math.sin(time * 0.4 + i * 0.7) * sway) * dt * 1.6;
-        f.pos[i3 + 1] -= f.vel[i] * fall * dt;
-        if (f.pos[i3] > 36) f.pos[i3] -= 72; else if (f.pos[i3] < -36) f.pos[i3] += 72;
-        if (f.pos[i3 + 1] < -0.5) {
-          f.pos[i3 + 1] = 24;
-          f.pos[i3] = (Math.random() - 0.5) * 70;
-          f.pos[i3 + 2] = -60 + Math.random() * 70;
-        }
-      }
-      f.mat.opacity = f.op * (1 + 0.3 * fx.blizz);
-      f.geo.attributes.position.needsUpdate = true;
-    }
+    updateSnowfall(dt);
 
     /* позёмка: частицы у наста + полосы по самому снегу (шейдер) */
     const windSpin = 0.9 + pointer.x * 0.5 + fx.blizz * 4.2;
@@ -2165,6 +2406,7 @@ function init() {
                     + 0.03 * Math.sin(time * 4.3 + Math.sin(time * 1.9) * 2.0);
     if (warmLight) warmLight.intensity = WARM_I * pulse;
     if (warmSpill) warmSpill.material.opacity = WARM_SPILL * pulse;
+    if (warmGlow) warmGlow.material.opacity = WARM_GLOW * pulse;
     if (warmLight) snowUniforms.uWarm.value = pulse;
 
     let alive = 0;
@@ -2289,9 +2531,7 @@ function init() {
           const uB = (x0 + (x1 - x0) * tB2) / FIELD_W + 0.5;
           const vB = (z0 + (z1 - z0) * tB2 - NEAR_Z) / (FAR_Z - NEAR_Z);
           if (!inStampZone(uA, vA) || !inStampZone(uB, vB)) continue;
-          segA.set(uA, vA);
-          segB.set(uB, vB);
-          hasSegment = true;
+          queueSeg(uA, vA, uB, vB);
           stepSim(0.016);
         }
         renderOnce();
@@ -2406,6 +2646,12 @@ function init() {
         }));
       },
       renderNow: function () { renderOnce(); return 'ok'; },
+      /* экранная точка → uv карты следов (для проб глубины в тестах) */
+      snowUv: function (px, py) {
+        const rect = canvas.getBoundingClientRect();
+        const uv = projectToSnow(((px - rect.left) / rect.width) * 2 - 1, -((py - rect.top) / rect.height) * 2 + 1);
+        return uv ? [uv.u, uv.v, r2(cursorPt.x), r2(cursorPt.y), r2(cursorPt.z)] : null;
+      },
       simProbe: function (u, v) {
         if (!simOK) return 'no-sim';
         const buf = new Uint16Array(4);
@@ -2421,4 +2667,6 @@ function init() {
     };
   }
 }
+
+
 
