@@ -146,16 +146,12 @@ function init() {
       type: THREE.HalfFloatType, samples: canMSAA ? 4 : 0, depthBuffer: true, stencilBuffer: false,
       minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter
     });
+    /* помечаем таргет как XR: three тогда применяет tone mapping и перевод в sRGB
+       прямо при рендере сцены, а FXAA работает уже с готовыми экранными цветами */
+    aaRT.isXRRenderTarget = true;
+    aaRT.texture.colorSpace = THREE.SRGBColorSpace;
     var fxaaFrag = FXAAShader.fragmentShader;
-    /* FXAAShader пишет gl_FragColor = FxaaPixelShader(...); забираем результат в переменную,
-       а ACES и sRGB применяем чанками three — по одному разу, только на экранном проходе */
-    fxaaFrag = fxaaFrag.replace('gl_FragColor = FxaaPixelShader(', 'vec4 fxaaRes = FxaaPixelShader(');
-    /* после вызова FXAA применяем ACES + sRGB ровно один раз (чанки three) */
-    var tail = '\n\t\t\tgl_FragColor = fxaaRes;\n\t\t\t#include <tonemapping_fragment>';
-    var closeIdx = fxaaFrag.lastIndexOf(');');
-    if (closeIdx > 0) {
-      fxaaFrag = fxaaFrag.slice(0, closeIdx + 2) + tail + fxaaFrag.slice(closeIdx + 2);
-    }
+    /* сцена уже в sRGB после RT, FXAA лишь сглаживает края */
     aaMat = new THREE.ShaderMaterial({
       uniforms: Object.assign({}, FXAAShader.uniforms),
       vertexShader: FXAAShader.vertexShader,
