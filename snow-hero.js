@@ -9,6 +9,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
+import { FXAAShader } from 'three/addons/shaders/FXAAShader.js';
 
 const canvas = document.getElementById('snowfield');
 if (canvas) init();
@@ -43,7 +44,7 @@ function init() {
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, softGL ? 1 : 1.5));
   renderer.setClearColor(0x040a14, 1);
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.05;
+  renderer.toneMappingExposure = 0.95;
   renderer.shadowMap.enabled = true;
   /* PCF (не PCFSoft): только он учитывает shadow.radius в r160 */
   renderer.shadowMap.type = THREE.PCFShadowMap;
@@ -133,29 +134,50 @@ function init() {
   camera.lookAt(0, 1.15, -14);
   const CAM_QUAT = camera.quaternion.clone();
 
-  /* ночное небо как процедурная карта окружения: PBR-материалы получают
-     холодные отражения вместо «глухого пластилина» в тенях */
-  (function buildEnvironment() {
-    const c = document.createElement('canvas');
-    c.width = 32; c.height = 128;
-    const ctx = c.getContext('2d');
-    const grad = ctx.createLinearGradient(0, 0, 0, 128);
-    grad.addColorStop(0.00, '#091529');   /* зенит */
-    grad.addColorStop(0.44, '#14294a');
-    grad.addColorStop(0.52, '#2a4d7a');   /* холодный горизонт */
-    grad.addColorStop(0.57, '#070d18');
-    grad.addColorStop(1.00, '#040811');   /* земля */
-    ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, 32, 128);
-    const tex = new THREE.CanvasTexture(c);
-    tex.mapping = THREE.EquirectangularReflectionMapping;
-    tex.colorSpace = THREE.SRGBColorSpace;
-    const pmrem = new THREE.PMREMGenerator(renderer);
-    pmrem.compileEquirectangularShader();
-    scene.environment = pmrem.fromEquirectangular(tex).texture;
-    tex.dispose();
-    pmrem.dispose();
-  })();
+  /* ---------------- сглаживание: MSAA-таргет + ручной FXAA-проход ----------------
+     Композер не используем: он в r160 дважды кодирует цвет (RT -> sRGB -> проход),
+     из-за чего сцена выцветает. Здесь RT линейный, а ACES + sRGB применяются один раз
+     в финальном FXAA-шейдере — тон совпадает с прежним кадром. */
+  const maxAniso = renderer.capabilities.getMaxAnisotropy();
+  const canMSAA = renderer.capabilities.isWebGL2 && !softGL;
+  let aaRT = null, aaQuad = null, aaMat = null;
+  if (canMSAA) {
+    aaRT = new THREE.WebGLRenderTarget(1, 1, {
+      type: THREE.HalfFloatType, samples: 4, depthBuffer: true, stencilBuffer: false,
+      minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter
+    });
+    var fxaaFrag = FXAAShader.fragmentShader;
+    fxaaFrag = fxaaFrag.replace('gl_FragColor = FxaaPixelShader(',
+      'vec4 fxaaRes = FxaaPixelShader(');
+    fxaaFrag = fxaaFrag.replace('void main() {',
+      '#include <tonemapping_pars_fragment>\n\t\tvoid main() {');
+    /* после вызова FXAA применяем ACES + sRGB ровно один раз (чанки three) */
+    var tail = '\n\t\t\tgl_FragColor = fxaaRes;\n\t\t\t#include <tonemapping_fragment>\n\t\t\t#include <colorspace_fragment>\n\t\t}';
+    var closeIdx = fxaaFrag.lastIndexOf(');');
+    if (closeIdx > 0) {
+      fxaaFrag = fxaaFrag.slice(0, closeIdx + 2) + tail + fxaaFrag.slice(closeIdx + 2);
+    }
+    aaMat = new THREE.ShaderMaterial({
+      uniforms: Object.assign({}, FXAAShader.uniforms),
+      vertexShader: FXAAShader.vertexShader,
+      fragmentShader: fxaaFrag,
+      depthTest: false, depthWrite: false
+    });
+    aaQuad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), aaMat);
+    aaQuad.frustumCulled = false;
+    var aaScene = new THREE.Scene();
+    aaScene.add(aaQuad);
+    var aaCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+  }
+
+  function renderFrame() {
+    if (!aaRT) { renderer.render(scene, camera); return; }
+    renderer.setRenderTarget(aaRT);
+    renderer.render(scene, camera);
+    renderer.setRenderTarget(null);
+    aaMat.uniforms.tDiffuse.value = aaRT.texture;
+    renderer.render(aaScene, aaCam);
+  }
 
   /* низкий скользящий лунный свет: жёсткий контровой ключ сбоку-сзади */
   const MOON_DIR = new THREE.Vector3(-34, 15, -18).normalize();
@@ -823,6 +845,13 @@ function init() {
     return geo;
   }
 
+  function bumpAnisoTex(tex) {
+    if (tex && tex.isTexture && tex.anisotropy !== maxAniso) {
+      tex.anisotropy = maxAniso;
+      tex.needsUpdate = true;
+    }
+  }
+
   function dimMaterials(root, tint, opts) {
     const o = opts || {};
     root.traverse(function (o2) {
@@ -831,6 +860,8 @@ function init() {
       const mats = Array.isArray(o2.material) ? o2.material : [o2.material];
       mats.forEach(function (m) {
         if (!m) return;
+        bumpAnisoTex(m.map); bumpAnisoTex(m.normalMap); bumpAnisoTex(m.roughnessMap);
+        bumpAnisoTex(m.metalnessMap); bumpAnisoTex(m.aoMap); bumpAnisoTex(m.emissiveMap);
         if ('flatShading' in m) m.flatShading = false;
         if (m.color) m.color.multiplyScalar(0.92);
         if ('roughness' in m) m.roughness = (o.roughness != null ? o.roughness : 0.85);
@@ -2354,13 +2385,18 @@ function init() {
     const H = Math.max(280, Math.round(rect.height));
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, softGL ? 1 : 1.5));
     renderer.setSize(W, H, false);
+    if (aaRT) {
+      const dpr = renderer.getPixelRatio();
+      aaRT.setSize(Math.round(W * dpr), Math.round(H * dpr));
+      aaMat.uniforms.resolution.value.set(1 / (W * dpr), 1 / (H * dpr));
+    }
     camera.aspect = W / H;
     camera.fov = W < 700 ? 58 : 46;
     camera.updateProjectionMatrix();
     /* размер хлопьев осыпания в метрах → пиксели буфера */
     shedMat.uniforms.uPx.value = (H * renderer.getPixelRatio()) / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2));
     uHalfH.value = H * renderer.getPixelRatio() * 0.5;
-    renderer.render(scene, camera);   /* без мигания передних елей при ресайзе */
+    renderFrame();   /* без мигания передних елей при ресайзе */
   }
 
   if ('ResizeObserver' in window) {
@@ -2463,7 +2499,7 @@ function init() {
   }
 
   function renderOnce() {
-    renderer.render(scene, camera);
+    renderFrame();
   }
 
   function frame(ts) {
