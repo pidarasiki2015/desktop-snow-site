@@ -117,8 +117,8 @@ test('switching and reloading language works for pending, delayed, and cached re
   assert.equal(langButtons.en.attrs['aria-pressed'], 'false');
   assert.equal(langButtons.ua.attrs['aria-pressed'], 'true');
   assert.equal(prefs.get('ds_lang'), 'ua');
-  assert.equal(title.textContent, 'Нехай на робочому столі падає сніг');
-  assert.match(image.alt, /Налаштування Desktop Snow/);
+  assert.equal(title.textContent, 'Живий сніг на робочому столі');
+  assert.match(image.alt, /Desktop Snow/);
   assert.equal(nodes.exe.label.textContent, 'Переглянути завантаження для Windows');
   finish(response(200, release));
   await new Promise(setImmediate);
