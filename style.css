@@ -134,7 +134,7 @@ h1 {
   transition: background-color .16s var(--ease);
 }
 .btn-primary:hover { background: #dfeaf3; }
-.hero .btn-primary, .btn-secondary {
+.hero .btn-primary {
   height: 44px;
   min-height: 44px;
   padding: 0 20px;
@@ -144,20 +144,23 @@ h1 {
   justify-content: center;
   gap: 8px;
 }
-.btn-secondary {
-  border: 1px solid rgba(255, 255, 255, 0.16);
-  background: rgba(11, 16, 26, 0.68);
-  color: #eef4ff;
-  font-size: 15px;
-  font-weight: 500;
+/* Keep the scene and the download button as the focus. */
+.hero-explore {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  padding-inline: 4px;
+  color: #f2f7fc;
+  font-size: 14px;
   text-decoration: none;
   white-space: nowrap;
-  transition: background-color .16s var(--ease), border-color .16s var(--ease), color .16s var(--ease);
 }
-.btn-secondary:hover {
-  background: rgba(20, 28, 44, 0.82);
-  border-color: rgba(255, 255, 255, 0.30);
+.hero-explore:hover, .hero-explore:focus-visible,
+.release-strip a:hover, .release-strip a:focus-visible {
   color: #fff;
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }
 
 .btn-primary svg, .act-btn svg { width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
@@ -167,23 +170,20 @@ h1 {
 .hero a, .hero button { pointer-events: auto; }
 .release-meta { min-height: 20px; margin-top: 12px; color: var(--muted); font: 400 13px/20px ui-monospace, "Cascadia Mono", monospace; font-variant-numeric: tabular-nums; }
 .download-links { margin-top: 4px; }
+/* A little shadow keeps the text legible without a plate over the snow. */
+.hero-explore, .release-strip { text-shadow: 0 1px 3px #040a14, 0 0 8px #040a14; }
 .release-strip {
-  display: inline-flex;
-  align-items: center;
+  display: flex;
+  align-items: baseline;
   justify-content: center;
   flex-wrap: wrap;
-  gap: 4px 12px;
+  gap: 4px 14px;
   margin-top: 12px;
-  padding: 4px 8px;
-  border-radius: var(--control);
-  color: var(--ink);
-  background: rgb(11 16 24 / 93%);
 }
-.release-strip .release-meta, .release-strip .download-links { margin-top: 0; }
+.release-strip .release-meta { margin-top: 0; color: #d7e4ef; }
+.release-strip .download-links { justify-content: center; gap: 4px 14px; margin-top: 0; color: #f2f7fc; font-size: 13px; }
 .hero .lead { color: var(--ink); text-shadow: 0 1px 2px #040a14; }
-.release-strip a { text-decoration: none; transition: color .16s var(--ease); }
-.release-strip a:hover, .release-strip a:focus-visible { color: #fff; }
-
+.release-strip a { padding-block: 4px; text-decoration: none; }
 
 .scene-tools {
   display: flex;
@@ -337,7 +337,7 @@ figcaption { padding: 8px 8px 4px; color: var(--muted); font-size: 13px; }
   .section { padding-block: 64px; }
   .feature-layout, .demo-layout, .trust-layout { grid-template-columns: minmax(0, 1fr); gap: 24px; }
   .hero .cta-row { gap: 8px; }
-  .hero .btn-primary, .btn-secondary { padding-inline: 16px; }
+  .hero .btn-primary { padding-inline: 16px; }
   .demo-slot { justify-self: start; }
   .download-box { align-items: flex-start; flex-direction: column; gap: 24px; }
   .scene-tools { bottom: calc(16px + env(safe-area-inset-bottom, 0px)); }
