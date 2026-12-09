@@ -2,7 +2,7 @@
    Desktop Snow — сцена первого экрана (Three.js r160)
    • снег с деформацией: симуляция следа в GPU (FBO ping-pong 512×512)
    • курсор: аналитическое пересечение с рельефом (без Raycaster)
-   • перспективно-плотная сетка 240×160, InstancedMesh для елей
+   • перспективно-плотная сетка 200×200, InstancedMesh для елей
    • GLB-модели Hyper3D Rodin, низкий лунный свет, дымка на горизонте
    ============================================================ */
 
@@ -41,9 +41,9 @@ function init() {
   /* ---------------- рендерер ---------------- */
 
   const renderer = new THREE.WebGLRenderer({
-    canvas, antialias: !softGL, alpha: false, powerPreference: 'high-performance'
+    canvas, antialias: true, alpha: false, powerPreference: 'high-performance'
   });
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, softGL ? 1 : (isMobile ? 1.15 : 1.25)));
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, (isMobile || softGL) ? 1 : 1.25));
   renderer.setClearColor(0x040a14, 1);
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 0.95;
@@ -177,6 +177,13 @@ function init() {
   moonLight.shadow.autoUpdate = false;
   scene.add(moonLight);
   scene.add(moonLight.target);
+  // The light and target never move. Keep their baked transforms in world
+  // space while the camera and spruce branches animate.
+  for (const object of [moonLight, moonLight.target]) {
+    object.updateMatrixWorld(true);
+    object.matrixAutoUpdate = false;
+    object.matrixWorldAutoUpdate = false;
+  }
   function refreshShadows() {
     renderer.shadowMap.needsUpdate = true;
     moonLight.shadow.needsUpdate = true;
@@ -189,7 +196,7 @@ function init() {
   fill.position.set(16, 9, 24);   /* мягкий фронтальный подъём теней */
   scene.add(fill);
 
-  const pointer = { x: 0, y: 0, inside: false };
+  const pointer = { x: 0, y: 0 };
   let time = 0;
   /* панель героя: метель (0..1, плавно к цели) и таймер сброса следов */
   const fx = { blizz: 0, blizzTarget: 0, clearT: 0 };
@@ -253,8 +260,7 @@ function init() {
 
   const NEAR_Z = 7.0, FAR_Z = -74.0;
   const FIELD_W = 150;
-  const SEG_X = isMobile ? 200 : (softGL ? 240 : 220);
-  const SEG_Z = isMobile ? 200 : (softGL ? 140 : 220);
+  const SEG_X = 200, SEG_Z = 200;
   /* столбцы сгущены к центру долины (там рисует курсор): ~0.12 м у центра против
      0.63 м при равномерной сетке, к боковым склонам ~1 м. uv.x = x / FIELD_W + 0.5 */
   const GRID_A = 0.3;
@@ -322,19 +328,23 @@ function init() {
     };
     rtA = new THREE.WebGLRenderTarget(SIM, SIM, opts);
     rtB = new THREE.WebGLRenderTarget(SIM, SIM, opts);
+    // Render-target data stores metres, not the scene's blue clear color.
+    renderer.setClearColor(0x000000, 1);
     renderer.setRenderTarget(rtA);
     renderer.clear();
     renderer.setRenderTarget(rtB);
     renderer.clear();
-    renderer.setRenderTarget(null);
   } catch (e) {
     simOK = false;
+  } finally {
+    renderer.setRenderTarget(null);
+    renderer.setClearColor(0x040a14, 1);
   }
 
   const simScene = new THREE.Scene();
   const simCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
-  /* до 8 отрезков пути курсора за кадр (ломаная по всем событиям мыши) */
-  const SEG_MAX = 8;
+  /* Одна капсула связывает предыдущую и текущую позицию курсора за кадр. */
+  const SEG_MAX = 1;
   const segBuf = [];
   for (let i = 0; i < SEG_MAX; i++) segBuf.push(new THREE.Vector4());
   const CRATER_R = 1.65;   /* м: в ~3.7 раза шире следа */
@@ -389,8 +399,7 @@ function init() {
       '  float gRD = texture2D(uPrev, vUv + vec2(tx.x, -tx.y)).r;',
       '  float gLU = texture2D(uPrev, vUv + vec2(-tx.x, tx.y)).r;',
       '  float gRU = texture2D(uPrev, vUv + vec2(tx.x, tx.y)).r;',
-      '  float lap = (texture2D(uPrev, vUv + vec2(tx.x, 0.0)).r + texture2D(uPrev, vUv - vec2(tx.x, 0.0)).r',
-      '             + texture2D(uPrev, vUv + vec2(0.0, tx.y)).r + texture2D(uPrev, vUv - vec2(0.0, tx.y)).r) * 0.25 - h;',
+      '  float lap = (gR + gL + gU + gD) * 0.25 - h;',
       /* каждый кадр, независимо от мыши: диффузия + заполнение к нулю
          d|h|/dt = -|h|/tau - rate (решение в замкнутом виде, не зависит от FPS) */
       '  h += lap * min(0.9, (uDiff + uClear * 0.6) * uDt * 60.0);',
@@ -482,7 +491,6 @@ function init() {
 
     shader.vertexShader = [
       'uniform sampler2D uHm;',
-      'uniform float uSimTexel;',
       'uniform float uAmp;',
       'varying vec2 vHmUv;',
       'varying float vDef;',
@@ -503,6 +511,7 @@ function init() {
       [
         'vec3 transformed = vec3( position );',
         'vHmUv = uv;',
+        // The height-map target uses LinearFilter: this is one bilinear fetch.
         'float hDef = clamp(texture2D( uHm, uv ).r, -0.85, 0.85);',
         'vDef = hDef;',
         'float edgeMask = smoothstep(0.05, 0.18, uv.x) * (1.0 - smoothstep(0.82, 0.95, uv.x)) * smoothstep(0.0, 0.015, uv.y) * (1.0 - smoothstep(0.82, 0.95, uv.y));',
@@ -1166,7 +1175,7 @@ function init() {
         ax: sp.x + ax.x, az: sp.z + ax.z,            /* ось ствола в мире */
         y0: baseY + bd.minY * sc, y1: baseY + bd.maxY * sc,
         R: bd.maxR * sc, h: heightBase * sp.s,
-        shedCool: 0
+        shedUntil: 0
       });
       contactShadow(sp.x, sp.z, (shadowMul || 5.4) * sp.s, 0.42, 3.0);
     });
@@ -1296,12 +1305,13 @@ function init() {
       loader.load(url, function (gltf) {
         try {
           onLoad(gltf);
+          // The fallback can reveal before a slow GLB. Seed its matrices too.
+          if (!scene.matrixWorldAutoUpdate) scene.updateMatrixWorld(true);
           models.loaded++;
         } catch (e) {
           models.failed.push(name);
           console.error(name, e);
         }
-        refreshShadows();
         resolve();
       }, undefined, function (err) {
         models.failed.push(name);
@@ -1624,6 +1634,7 @@ function init() {
   });
 
   const shedPts = new THREE.Points(shedGeo, shedMat);
+  shedGeo.setDrawRange(0, 0);
   shedPts.frustumCulled = false;
   scene.add(shedPts);
 
@@ -1658,6 +1669,7 @@ function init() {
     }
     const sB = branchSlots[k];
     sB.age = 0; sB.strength = strength;
+    branchUniforms.uBranchCount.value = Math.max(branchUniforms.uBranchCount.value, k + 1);
     sB.wx = hit.x; sB.wy = hit.y; sB.wz = hit.z;
     sB.ax = tree.ax; sB.az = tree.az;
     /* +yaw ведёт точку (rx, rz) вдоль (rz, -rx): берём касательную долю взмаха */
@@ -1673,6 +1685,7 @@ function init() {
     for (let i = 1; i < CLEAR_N; i++) if (clearSlots[i].age > clearSlots[k].age) k = i;
     const c = clearSlots[k];
     c.age = 0; c.wx = hit.x; c.wy = hit.y; c.wz = hit.z;
+    branchUniforms.uClearCount.value = Math.max(branchUniforms.uClearCount.value, k + 1);
   }
 
   function clearAt(x, y, z) {
@@ -1689,10 +1702,14 @@ function init() {
 
   function updateSway(dt) {
     let branchUsed = 0, clearUsed = 0;
-    for (let i = 0; i < BRANCH_N; i++) {
+    const branchCount = branchUniforms.uBranchCount.value;
+    const clearCount = branchUniforms.uClearCount.value;
+    if (!branchCount && !clearCount) return;
+    for (let i = 0; i < branchCount; i++) {
       const sB = branchSlots[i];
-      if (sB.age >= BRANCH_LIFE) { uBranchPosArr[i].w = 0; uBranchDirArr[i].w = 0; continue; }
+      if (sB.age >= BRANCH_LIFE) continue;
       sB.age += dt;
+      if (sB.age >= BRANCH_LIFE) { uBranchPosArr[i].w = 0; uBranchDirArr[i].w = 0; continue; }
       /* 30 мс атаки — без щелчка в первом кадре; дальше затухающая пружина в обе стороны */
       const env = branchEnv(sB) * Math.min(1, sB.age / 0.03);
       const amp = env * Math.cos(18.0 * sB.age);
@@ -1701,14 +1718,14 @@ function init() {
       uBranchTreeArr[i].set(sB.ax, sB.az, 0, 0);
       branchUsed = i + 1;
     }
-    for (let i = 0; i < CLEAR_N; i++) {
+    for (let i = 0; i < clearCount; i++) {
       const c = clearSlots[i];
-      if (c.age >= CLEAR_HOLD + CLEAR_BACK) { uSnowClearArr[i].w = 0; continue; }
+      if (c.age >= CLEAR_HOLD + CLEAR_BACK) continue;
       c.age += dt;
+      if (c.age >= CLEAR_HOLD + CLEAR_BACK) { uSnowClearArr[i].w = 0; continue; }
       uSnowClearArr[i].set(c.wx, c.wy, c.wz, clearWeight(c.age));
       clearUsed = i + 1;
     }
-    for (let k = 0; k < swayTrees.length; k++) if (swayTrees[k].shedCool > 0) swayTrees[k].shedCool -= dt;
     branchUniforms.uBranchCount.value = branchUsed;
     branchUniforms.uClearCount.value = clearUsed;
   }
@@ -1775,7 +1792,7 @@ function init() {
 
   function updateShed(dt) {
     if (!shedAlive && !shedDirty) return;
-    let alive = 0;
+    let alive = 0, last = 0;
     const wind = pointer.x * 0.2 + fx.blizz * 2.2;
     for (let i = 0; i < SHED; i++) {
       const L = shedLife[i];
@@ -1786,6 +1803,7 @@ function init() {
         if (nl >= 0) { shedLife[i] = 0; shedFade[i] = 0; shedPos[i3 + 1] = -999; continue; }
         shedLife[i] = nl;
         shedFade[i] = shedAlpha[i] * (-nl / SHED_SETTLE);
+        last = i + 1;
         alive++;
         continue;
       }
@@ -1809,12 +1827,14 @@ function init() {
       } else if (shedLife[i] <= 0) {
         shedLife[i] = -SHED_SETTLE;
       }
+      last = i + 1;
       alive++;
     }
     shedAlive = alive;
-    shedDirty = false;
+    shedGeo.setDrawRange(0, last);
     shedGeo.attributes.position.needsUpdate = true;
-    shedGeo.attributes.aSize.needsUpdate = true;
+    if (shedDirty) shedGeo.attributes.aSize.needsUpdate = true;
+    shedDirty = false;
     shedGeo.attributes.aFade.needsUpdate = true;
   }
 
@@ -1860,12 +1880,14 @@ function init() {
     return hi;
   }
 
-  function touchPines(nx, ny, dx, dy, power) {
-    if (!swayTrees.length) return 0;
+  function pointerRay(nx, ny) {
     _rayO.copy(camera.position);
     _rayV.set(nx, ny, 0.5).unproject(camera);
     _rayD.copy(_rayV).sub(_rayO).normalize();
+  }
 
+  function touchPines(dx, dy, power) {
+    if (!swayTrees.length) return 0;
     let bestT = Infinity, bestTree = null;
     for (let k = 0; k < swayTrees.length; k++) {
       const th = hitTree(swayTrees[k], _rayO, _rayD);
@@ -1892,10 +1914,10 @@ function init() {
     pushBranch(_hitP, _swipe, strength, bestTree);
 
     /* осыпание — только там, где на лапе ещё лежит снег */
-    if (bestTree.shedCool <= 0 && clearAt(_hitP.x, _hitP.y, _hitP.z) < 0.2) {
+    if (bestTree.shedUntil <= time && clearAt(_hitP.x, _hitP.y, _hitP.z) < 0.2) {
       spawnShed(_hitP, _swipe, bestTree, strength);
       pushClear(_hitP);
-      bestTree.shedCool = 0.1;
+      bestTree.shedUntil = time + 0.1;
     }
     return 1;
   }
@@ -2203,8 +2225,9 @@ function init() {
   /* ---------------- курсор: аналитика, без Raycaster ---------------- */
 
   const cursorPt = new THREE.Vector3();
-  let prevUv = null;
-  const lastNdc = { x: null, y: null };
+  const hitUv = { u: 0, v: 0 };
+  let havePrevUv = false, prevU = 0, prevV = 0;
+  let lastNdcX = 0, lastNdcY = 0, haveLastNdc = false;
   /* очередь штампов на ближайший шаг симуляции */
   let segCount = 0;
   const crater = { on: false, u: 0, v: 0, s: 1, age: 0, life: 0 };
@@ -2216,17 +2239,13 @@ function init() {
     segCount = 1;
   }
 
-  const rayDir = new THREE.Vector3();
-  const rayTmp = new THREE.Vector3();
-
   function inStampZone(u, v) {
     /* v=0 is the camera-side edge of the field: only a micro margin there */
     return u >= 0.10 && u <= 0.90 && v >= 0.01 && v <= 0.90;
   }
 
-  function projectToSnow(ndcX, ndcY) {
-    rayTmp.set(ndcX, ndcY, 0.5).unproject(camera);
-    rayDir.copy(rayTmp).sub(camera.position).normalize();
+  function projectToSnow() {
+    const rayDir = _rayD;
     if (rayDir.y > -0.02) return null;
     let t = (0 - camera.position.y) / rayDir.y;
     let x = 0, z = 0, h = 0;
@@ -2241,103 +2260,75 @@ function init() {
       t = (h - camera.position.y) / rayDir.y;
     }
     cursorPt.set(x, h, z);
-    return {
-      u: x / FIELD_W + 0.5,
-      v: (z - NEAR_Z) / (FAR_Z - NEAR_Z)
-    };
+    hitUv.u = x / FIELD_W + 0.5;
+    hitUv.v = (z - NEAR_Z) / (FAR_Z - NEAR_Z);
+    return hitUv;
   }
 
-  /* pointermove (мышь 1000 Гц даёт десятки событий на кадр) только копит путь;
-     проекция на снег, штамп следа и луч в ели — раз за кадр, по всей ломаной
-     кадра (до SEG_MAX отрезков), поэтому быстрый взмах даёт сплошную борозду */
-  const pending = { pts: [], cut: false, down: null };
+  // Latest coordinates win for hover/trails. A queued left click takes one
+  // frame's ray budget at its own coordinates, even with a stationary mouse.
+  let pointerDirty = false, pointerDown = false, pointerCut = false;
+  let moveX = 0, moveY = 0, downX = 0, downY = 0;
 
   function overUi(e) {
     return !!(e.target && e.target.closest &&
       e.target.closest('a, button, input, select, textarea, .hero-actions, .hero-pill, .nav, .cta-row'));
   }
 
-  function toNdc(cx, cy, rect) {
-    return { x: ((cx - rect.left) / rect.width) * 2 - 1, y: -((cy - rect.top) / rect.height) * 2 + 1 };
-  }
-
-  /* в обработчике только сырые клиентские координаты: раскладка и пересчёт в NDC —
-     один раз за кадр в processPointer */
-  function onMove(e) {
-    if (overUi(e)) { pending.cut = true; pending.pts.length = 0; return; }
-    const co = e.getCoalescedEvents ? e.getCoalescedEvents() : null;
-    if (co && co.length > 1) {
-      for (let i = 0; i < co.length; i++) {
-        if (pending.pts.length >= 128) pending.pts.splice(2, 2);   /* прорежаем середину, конец пути точный */
-        pending.pts.push(co[i].clientX, co[i].clientY);
-      }
-    } else {
-      if (pending.pts.length >= 128) pending.pts.splice(2, 2);
-      pending.pts.push(e.clientX, e.clientY);
-    }
-    pointer.inside = true;
-  }
-
-  /* левая кнопка по снегу: круглая воронка с бортиком и облачко пыли;
-     если луч сначала задевает ель — это касание ели, воронки нет */
-  function pressAt(nx, ny) {
-    if (touchPines(nx, ny, 0.02, -0.02, 2.6)) return;
-    const uv = projectToSnow(nx, ny);
-    if (!uv || !inStampZone(uv.u, uv.v)) return;
-    crater.on = true; crater.u = uv.u; crater.v = uv.v; crater.s = 1;
-    crater.age = 0; crater.life = 7.5;
-    spawnPuff(cursorPt.x, cursorPt.y, cursorPt.z);
+  function cutPointer() {
+    pointerCut = true;
+    pointerDirty = false;
   }
 
   function processPointer() {
-    if (pending.cut) { pending.cut = false; prevUv = null; lastNdc.x = null; lastNdc.y = null; }
-    if (!pending.down && !pending.pts.length) return;
+    if (pointerCut) { pointerCut = false; havePrevUv = false; haveLastNdc = false; }
+    if (!pointerDown && !pointerDirty) return;
     const rect = canvas.getBoundingClientRect();
-    if (pending.down) {
-      const d = toNdc(pending.down[0], pending.down[1], rect);
-      pending.down = null;
-      pressAt(d.x, d.y);
+    if (!rect.width || !rect.height) return;
+    const pressed = pointerDown;
+    const x = pressed ? downX : moveX, y = pressed ? downY : moveY;
+    const nx = ((x - rect.left) / rect.width) * 2 - 1;
+    const ny = 1 - ((y - rect.top) / rect.height) * 2;
+    // If a different hover point arrived after the click, consume it next
+    // frame so neither the click nor a fast swipe gets lost.
+    if (!pressed || (moveX === x && moveY === y)) pointerDirty = false;
+    pointerDown = false;
+    pointer.x = nx;
+    pointer.y = ny;
+    pointerRay(nx, ny);
+    const touchesTree = touchPines(pressed ? 0.02 : (haveLastNdc ? nx - lastNdcX : 0),
+                                   pressed ? -0.02 : (haveLastNdc ? ny - lastNdcY : 0),
+                                   pressed ? 2.6 : 1);
+    lastNdcX = nx; lastNdcY = ny; haveLastNdc = true;
+    if (pressed && touchesTree) return;
+    const uv = projectToSnow();
+    if (!uv || !inStampZone(uv.u, uv.v)) { havePrevUv = false; return; }
+    if (pressed) {
+      crater.on = true; crater.u = uv.u; crater.v = uv.v; crater.s = 1;
+      crater.age = 0; crater.life = 7.5;
+      spawnPuff(cursorPt.x, cursorPt.y, cursorPt.z);
+    } else if (havePrevUv) {
+      queueSeg(prevU, prevV, uv.u, uv.v);
+      spawnDust(cursorPt.x, cursorPt.y, cursorPt.z, 2);
     }
-    const n = pending.pts.length >> 1;   /* пары clientX, clientY */
-    if (!n) return;
-    const last = toNdc(pending.pts[2 * n - 2], pending.pts[2 * n - 1], rect);
-    pointer.x = last.x;
-    pointer.y = last.y;
-
-    const step = Math.max(1, Math.ceil(n / SEG_MAX));
-    let drew = false;
-    for (let j = step - 1; ; j += step) {
-      const k = Math.min(j, n - 1);
-      const pt = toNdc(pending.pts[2 * k], pending.pts[2 * k + 1], rect);
-      const dxp = lastNdc.x == null ? 0 : pt.x - lastNdc.x;
-      const dyp = lastNdc.y == null ? 0 : pt.y - lastNdc.y;
-      lastNdc.x = pt.x; lastNdc.y = pt.y;
-      touchPines(pt.x, pt.y, dxp, dyp, 1);
-      const uv = projectToSnow(pt.x, pt.y);
-      if (uv && inStampZone(uv.u, uv.v)) {
-        if (prevUv) { queueSeg(prevUv.u, prevUv.v, uv.u, uv.v); drew = true; }
-        prevUv = uv;
-      } else {
-        prevUv = null;
-      }
-      if (k >= n - 1) break;
-    }
-    pending.pts.length = 0;
-    if (drew) spawnDust(cursorPt.x, cursorPt.y, cursorPt.z, 2);
+    havePrevUv = true; prevU = uv.u; prevV = uv.v;
   }
 
-  hero.addEventListener('pointermove', onMove, { passive: true });
-  hero.addEventListener('pointerleave', function () { pending.cut = true; pending.pts.length = 0; pointer.inside = false; }, { passive: true });
+  hero.addEventListener('pointermove', function (e) {
+    if (overUi(e)) { cutPointer(); return; }
+    moveX = e.clientX; moveY = e.clientY; pointerDirty = true;
+  }, { passive: true });
+  hero.addEventListener('pointerleave', cutPointer, { passive: true });
   hero.addEventListener('pointerdown', function (e) {
     if (e.button !== 0 || overUi(e)) return;
-    pending.down = [e.clientX, e.clientY];
+    downX = e.clientX; downY = e.clientY; pointerDown = true;
   }, { passive: true });
 
   /* ---------------- панель: «Сбросить следы» и «Метель» ---------------- */
 
   function clearTrails() {
     fx.clearT = 1.4;   /* ~1 с ускоренного затухания и сглаживания следов */
-    pending.cut = true;
+    cutPointer();
   }
   function setBlizzard(on) {
     fx.blizzTarget = on ? 1 : 0;
@@ -2359,7 +2350,7 @@ function init() {
     const rect = hero.getBoundingClientRect();
     const W = Math.max(320, Math.round(rect.width));
     const H = Math.max(280, Math.round(rect.height));
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, softGL ? 1 : (isMobile ? 1.15 : 1.25)));
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, (isMobile || softGL) ? 1 : 1.25));
     renderer.setSize(W, H, false);
     camera.aspect = W / H;
     const portrait = (W / H) < 1.0;
@@ -2389,9 +2380,15 @@ function init() {
   let logicMs = 0;
   let camFrozen = false;   /* только debug: стабильный кадр для сравнения снимков */
 
-  /* шаг симуляции идёт каждый кадр (заполнение следов), штампы — только если есть */
+  // Stop the ping-pong pass once the map is flat. At the shader's maximum
+  // (0.90 m), d|h|/dt = -|h|/4.5 - 0.014 reaches zero in ~12.3 s;
+  // diffusion only lowers the largest magnitude and clear accelerates it.
+  let simRemaining = 0;
   function stepSim(dt) {
     if (!simOK) { segCount = 0; crater.on = false; return; }
+    if (segCount || crater.life > 0) simRemaining = 13;
+    if (simRemaining <= 0) return;
+    simRemaining -= dt;
     const u = simMat.uniforms;
     u.uPrev.value = simRead.texture;
     u.uDt.value = dt;
@@ -2414,7 +2411,7 @@ function init() {
   }
 
   function stepLogic(dt) {
-    const tA = performance.now();
+    const tA = DEBUG ? performance.now() : 0;
     time += dt;
     uSceneTime.value = time;
 
@@ -2478,7 +2475,7 @@ function init() {
     updateSway(dt);
     updateShed(dt);
 
-    logicMs = logicMs * 0.9 + (performance.now() - tA) * 0.1;
+    if (DEBUG) logicMs = logicMs * 0.9 + (performance.now() - tA) * 0.1;
   }
 
   /* диагностика: ?fps=1 показывает счётчик кадров и время кадра */
@@ -2488,10 +2485,10 @@ function init() {
     if (!on) return null;
     const d = document.createElement('div');
     d.id = 'fps-hud';
-    d.style.cssText = 'position:fixed;left:12px;top:calc(12px + env(safe-area-inset-top,0px));z-index:9999;' +
+    d.style.cssText = 'position:fixed;left:12px;top:calc(var(--nav-h,64px) + 10px + env(safe-area-inset-top,0px));z-index:9999;' +
       'font:500 11.5px/1.4 ui-monospace,SFMono-Regular,Menlo,monospace;letter-spacing:.02em;' +
       'color:rgba(226,240,255,.86);background:rgba(6,10,18,.55);border:1px solid rgba(255,255,255,.12);' +
-      'border-radius:8px;padding:5px 9px;-webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px);' +
+      'border-radius:8px;padding:5px 9px;' +
       'pointer-events:none;white-space:nowrap';
     d.textContent = 'FPS —';
     document.body.appendChild(d);
@@ -2503,8 +2500,7 @@ function init() {
     hudAcc += dt; hudN++;
     if (hudAcc >= 0.5) {
       const fps = hudN / hudAcc;
-      FPS_HUD.textContent = 'FPS ' + fps.toFixed(1) + ' · ' + (1000 / fps).toFixed(1) + ' ms' +
-        (renderer.info && renderer.info.render ? ' · ' + renderer.info.render.calls + ' calls' : '');
+      FPS_HUD.textContent = 'FPS ' + fps.toFixed(1) + ' · ' + (1000 / fps).toFixed(1) + ' ms';
       hudAcc = 0; hudN = 0;
     }
   }
@@ -2515,13 +2511,12 @@ function init() {
 
   function frame(ts) {
     raf = requestAnimationFrame(frame);
-    let dt = lastTs ? (ts - lastTs) / 1000 : 0.016;
+    const realDt = lastTs && ts > lastTs ? (ts - lastTs) / 1000 : 0;
     lastTs = ts;
-    if (dt > 0.05) dt = 0.05;
-    if (dt <= 0) dt = 0.016;
-    updateFps(dt);
+    const dt = realDt ? Math.min(realDt, 0.05) : 0.016;
+    if (realDt) updateFps(realDt);
 
-    fpsAcc += dt; fpsFrames++;
+    fpsAcc += realDt; if (realDt) fpsFrames++;
     if (fpsAcc >= 0.5) { fps = fpsFrames / fpsAcc; fpsAcc = 0; fpsFrames = 0; }
 
     stepLogic(dt);
@@ -2535,13 +2530,19 @@ function init() {
   let revealed = false;
   function startLoop() {
     if (reduceMotion || STILL) { renderOnce(); return; }
-    if (!raf && !document.hidden) { lastTs = 0; raf = requestAnimationFrame(frame); }
+    if (!raf && !document.hidden) {
+      lastTs = 0; fpsAcc = 0; fpsFrames = 0; hudAcc = 0; hudN = 0;
+      raf = requestAnimationFrame(frame);
+    }
   }
   function reveal() {
     if (revealed) return;
     revealed = true;
     refreshShadows();
     renderOnce();
+    // Objects, models and lights are static in world space. The camera
+    // updates separately; snow and branch motion use buffers or uniforms.
+    scene.matrixWorldAutoUpdate = false;
     requestAnimationFrame(function () {
       canvas.classList.add('is-ready');
       models.readyMs = Math.round(performance.now());
@@ -2737,7 +2738,8 @@ function init() {
       /* экранная точка → uv карты следов (для проб глубины в тестах) */
       snowUv: function (px, py) {
         const rect = canvas.getBoundingClientRect();
-        const uv = projectToSnow(((px - rect.left) / rect.width) * 2 - 1, -((py - rect.top) / rect.height) * 2 + 1);
+        pointerRay(((px - rect.left) / rect.width) * 2 - 1, 1 - ((py - rect.top) / rect.height) * 2);
+        const uv = projectToSnow();
         return uv ? [uv.u, uv.v, r2(cursorPt.x), r2(cursorPt.y), r2(cursorPt.z)] : null;
       },
       simProbe: function (u, v) {

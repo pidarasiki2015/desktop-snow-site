@@ -1,28 +1,20 @@
 <!doctype html>
-<html lang="ru">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Desktop Snow — живой снег на рабочем столе</title>
-<meta name="description" content="Нативный C++ оверлей с физикой сугробов, реакцией на курсор и мгновенной паузой в полноэкранных играх. Windows 10/11, портативный ZIP без установки.">
-<meta name="theme-color" content="#040a14">
+<title>Desktop Snow | Interactive snowfall for Windows</title>
+<meta name="description" content="Watch snow settle on your windows and taskbar. Make snowballs, build snowmen and decorate your Windows desktop.">
+<meta name="theme-color" content="#0b1018">
 <link rel="icon" href="favicon.ico">
-
+<link rel="canonical" href="https://pidarasiki2015.github.io/desktop-snow-site/">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Desktop Snow">
-<meta property="og:title" content="Desktop Snow — живой снег на рабочем столе">
-<meta property="og:description" content="Нативный C++ оверлей: снег на рамках окон, следы под курсором, мгновенная пауза в играх. Windows 10/11, портативный ZIP.">
+<meta property="og:title" content="Desktop Snow | Interactive snowfall for Windows">
+<meta property="og:description" content="Snow that settles on your windows and taskbar, with snowballs, snowmen and a tiny snowplow.">
 <meta property="og:url" content="https://pidarasiki2015.github.io/desktop-snow-site/">
 <meta property="og:image" content="https://pidarasiki2015.github.io/desktop-snow-site/screenshots/settings-snow.png">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:title" content="Desktop Snow — живой снег на рабочем столе">
-<meta name="twitter:description" content="Нативный C++ оверлей: снег на рамках окон, следы под курсором, пауза в играх.">
-<meta name="twitter:image" content="https://pidarasiki2015.github.io/desktop-snow-site/screenshots/settings-snow.png">
-<link rel="canonical" href="https://pidarasiki2015.github.io/desktop-snow-site/">
-
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap">
 <script type="importmap">
 {
   "imports": {
@@ -31,7 +23,7 @@
   }
 }
 </script>
-<!-- сцена первого экрана: модули three, декодер Draco и основные GLB грузятся параллельно с HTML -->
+<!-- Keep the existing Three.js, Draco and hero model preloads. -->
 <link rel="modulepreload" href="https://unpkg.com/three@0.160.0/build/three.module.js">
 <link rel="modulepreload" href="https://unpkg.com/three@0.160.0/examples/jsm/loaders/GLTFLoader.js">
 <link rel="modulepreload" href="https://unpkg.com/three@0.160.0/examples/jsm/loaders/DRACOLoader.js">
@@ -44,15 +36,13 @@
 <link rel="preload" href="assets/models/snow-pine-b.glb?v=3" as="fetch" crossorigin>
 <link rel="preload" href="assets/models/mountain-range.glb?v=3" as="fetch" crossorigin>
 <link rel="preload" href="assets/models/ridge.glb?v=5" as="fetch" crossorigin>
-<link rel="stylesheet" href="style.css?v=17">
+<link rel="stylesheet" href="style.css?v=19">
 </head>
 <body>
-
-<a class="skip" href="#details">К содержимому</a>
-
+<a class="skip" href="#features">Skip to features</a>
 <header class="nav" id="nav">
-  <div class="nav-in">
-    <a class="logo" href="#top" aria-label="Desktop Snow — наверх">
+  <div class="wrap nav-in">
+    <a class="logo" href="#top" aria-label="Desktop Snow home">
       <svg class="flake" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round">
         <path d="M12 12V2.6"/>
         <path d="M12 4.8 9.9 2.7M12 4.8l2.1-2.1"/>
@@ -69,90 +59,132 @@
       </svg>
       <span>Desktop Snow</span>
     </a>
-
-    <nav class="nav-links" aria-label="Основное меню">
-      <a href="#features" data-i18n="nav.features">Возможности</a>
-      <a href="https://github.com/pusdy40k1337/desktop-snow" target="_blank" rel="noopener">GitHub</a>
+    <nav class="nav-links" aria-label="Main navigation">
+      <a href="#features">Features</a>
+      <a href="#demo">Demo</a>
+      <a href="#faq">FAQ</a>
     </nav>
-
-    <div class="nav-right">
-      <div class="lang" role="group" aria-label="Язык / Language">
-        <button class="lang-btn" type="button" data-setlang="ru" aria-pressed="true">RU</button>
-        <button class="lang-btn" type="button" data-setlang="ua" aria-pressed="false">UA</button>
-        <button class="lang-btn" type="button" data-setlang="en" aria-pressed="false">EN</button>
-      </div>
-      <a class="btn-dl" href="#download" data-i18n="nav.download">Скачать</a>
-    </div>
+    <a class="nav-download" href="#download">Download</a>
   </div>
 </header>
 
 <main id="main">
-
-  <section class="hero" id="top">
+  <section class="hero" id="top" aria-labelledby="hero-title">
     <canvas class="hero-canvas" id="snowfield" aria-hidden="true"></canvas>
-
-    <div class="hero-inner">
+    <div class="wrap hero-inner">
       <div class="hero-stack">
-        <p class="badge" data-i18n="hero.badge">Portable • Без установки</p>
-        <h1 class="h1" data-i18n="hero.h1">Живой снег на рабочем столе</h1>
-        <p class="lead" data-i18n="hero.lead">Нативный C++ оверлей с физикой сугробов, реакцией на курсор и мгновенной паузой в полноэкранных играх.</p>
-
+        <p class="eyebrow hero-spec">For Windows 10 and 11</p>
+        <h1 id="hero-title">Let it snow on your desktop</h1>
+        <p class="lead">Snow piles up on your windows and taskbar. Shake a window to send it sliding, or roll what falls into a snowball.</p>
         <div class="cta-row">
-          <a class="btn-primary" href="#download">
-            <span data-i18n="hero.cta">Скачать для Windows</span>
-            <span class="btn-tag">ZIP</span>
+          <a class="btn-primary" data-release-exe href="https://github.com/pusdy40k1337/desktop-snow/releases">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-4-4 4 4 4-4M5 16v4h14v-4"/></svg>
+            <span data-release-exe-label>Download for Windows</span>
           </a>
-          <button class="btn-secondary" type="button" id="macBtn">
-            <svg class="btn-icon" viewBox="0 0 24 24" aria-hidden="true" fill="currentColor">
-              <path d="M16.36 12.79c-.02-2.02 1.65-2.99 1.72-3.04-.94-1.37-2.4-1.56-2.92-1.58-1.24-.13-2.42.73-3.05.73-.63 0-1.6-.71-2.63-.69-1.35.02-2.6.78-3.3 1.99-1.4 2.44-.36 6.06 1.01 8.04.67.97 1.47 2.06 2.52 2.02 1.01-.04 1.39-.65 2.61-.65 1.22 0 1.56.65 2.63.63 1.09-.02 1.78-.99 2.45-1.96.77-1.12 1.09-2.2 1.11-2.26-.02-.01-2.13-.82-2.15-3.23ZM14.3 6.62c.56-.68.94-1.63.84-2.57-.81.03-1.79.54-2.37 1.22-.52.6-.98 1.56-.86 2.48.9.07 1.83-.46 2.39-1.13Z"/>
-            </svg>
-            <span data-i18n="hero.mac">Версия для macOS</span>
-          </button>
+          <a class="quiet-link" href="#features">See what it does <span aria-hidden="true">↓</span></a>
+        </div>
+        <div class="release-strip">
+          <p class="release-meta" data-release-meta aria-live="polite">Windows x64</p>
+          <div class="download-links"><a data-release-zip hidden href="https://github.com/pusdy40k1337/desktop-snow/releases">Portable ZIP</a>
+            <a data-release-index href="https://github.com/pusdy40k1337/desktop-snow/releases">GitHub Releases</a>
+          </div>
         </div>
       </div>
     </div>
-
-    <button class="scroll-arrow" type="button" id="scrollHint" aria-label="Листайте вниз">
-      <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">
-        <path d="M12 5v13m0 0-4.5-4.5M12 18l4.5-4.5"/>
-      </svg>
-    </button>
-
-    <div class="hero-actions" role="group" aria-label="Управление сценой">
-      <button class="act-btn" type="button" id="clearTrails">
+    <div class="wrap scene-tools">
+      <p class="scene-hint"><span class="scene-mark" aria-hidden="true"></span><span>Try the snow <span class="desktop-tip">· Move to leave tracks, click to make a crater</span><span class="mobile-tip">· Swipe sideways or tap</span></span></p>
+      <div class="hero-actions" role="group" aria-label="Snow scene controls">
+        <button class="act-btn" type="button" id="clearTrails">
         <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
           <path d="M3.5 12a8.5 8.5 0 1 0 2.6-6.1"/><path d="M3 4.2v5h5"/>
         </svg>
-        <span class="act-label" data-i18n="hero.clear">Сбросить следы</span>
+        <span>Reset snow</span>
       </button>
-      <button class="act-btn" type="button" id="blizzardBtn" aria-pressed="false">
+        <button class="act-btn" type="button" id="blizzardBtn" aria-pressed="false">
         <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
           <path d="M4 8h11.5a2.5 2.5 0 1 0-2.1-3.8"/><path d="M4 12.5h14.5a2.5 2.5 0 1 1-2.1 3.8"/><path d="M4 17h8"/>
         </svg>
-        <span class="act-label" data-i18n="hero.blizzard">Метель</span>
+        <span>Blizzard</span>
       </button>
-    </div>
-  </section>
-
-  <section class="details" id="details">
-    <span class="anchor" id="features" aria-hidden="true"></span>
-    <span class="anchor" id="download" aria-hidden="true"></span>
-    <div class="details-in">
-      <div class="stub">
-        <span class="eyebrow" data-i18n="details.eyebrow">Этап 2</span>
-        <h2 class="h2" data-i18n="details.title">Возможности и загрузка</h2>
-        <p class="stub-note" data-i18n="details.note">Здесь появятся возможности, реальные скриншоты интерфейса и кнопки скачивания для Windows 10/11.</p>
       </div>
     </div>
   </section>
 
+  <section class="section features" id="features" aria-labelledby="features-title">
+    <div class="wrap feature-layout">
+      <div>
+        <p class="eyebrow">On your desktop</p>
+        <h2 id="features-title">Windowsills made of snow</h2>
+        <p class="section-lead">It starts as snowfall. Give it a minute and the edges of your desktop become something you can play with.</p>
+        <div class="feature-list">
+          <article><h3>Snow that sticks</h3><p>Drifts build along window tops and the taskbar. Shake a window to send its snow down to the next surface.</p></article>
+          <article><h3>Snowballs and snowmen</h3><p>Roll and throw snowballs to dent drifts. Stack three to build a snowman. You can pick him up and throw him, too.</p></article>
+          <article><h3>A tiny taskbar snowplow</h3><p>Call it from the tray or let it come out on its own. It clears the drift and topples taskbar snowmen, which rebuild in place.</p></article>
+          <article><h3>Decorate to fit your desktop</h3><p>Place trees, garlands, gifts and more. Change their color and scale without starting over.</p></article>
+        </div>
+      </div>
+      <figure class="product-shot">
+        <div class="window-label"><span class="scene-mark" aria-hidden="true"></span> Desktop Snow settings</div>
+        <img src="screenshots/settings-decor.png" alt="Desktop Snow settings with decoration and color controls" width="983" height="718" loading="lazy">
+        <figcaption>Adjust snowfall, decorations and behavior from the settings window</figcaption>
+      </figure>
+    </div>
+  </section>
+
+  <section class="section demo" id="demo" aria-labelledby="demo-title">
+    <div class="wrap demo-layout">
+      <div><p class="eyebrow">A closer look</p><h2 id="demo-title">Set the pace of winter</h2>
+        <p class="section-lead">Go from a light dusting to a proper snowfall. Adjust how much snow settles and how it reacts to your cursor.</p>
+      </div>
+      <figure class="demo-slot">
+        <!-- The demo video can replace this product screenshot without changing the layout. -->
+        <img src="screenshots/settings-snow.png" alt="Desktop Snow settings showing controls for snowfall and snowdrifts" width="977" height="725" loading="lazy">
+        <figcaption>Snowfall settings · Demo video to come</figcaption>
+      </figure>
+    </div>
+  </section>
+
+  <section class="section trust" id="faq" aria-labelledby="faq-title">
+    <div class="wrap trust-layout">
+      <div>
+        <p class="eyebrow">Before you install</p>
+        <h2 id="faq-title">Trust &amp; FAQ</h2>
+        <p class="section-lead">The app is built in native C++20 with Direct2D, and it doesn’t send telemetry. Source code and release files are public on GitHub.</p>
+        <a class="quiet-link" href="https://github.com/pusdy40k1337/desktop-snow">Browse the source <span aria-hidden="true">↗</span></a>
+      </div>
+      <div class="faq-list">
+        <details open><summary>Will it get in the way of a game or video?</summary><p>Desktop Snow automatically hides and pauses when a fullscreen app takes over, then resumes on its own. The app aims for near-zero CPU use while paused, not while actively drawing snow.</p></details>
+        <details><summary>How do downloads and updates get checked?</summary><p>Desktop Snow verifies update downloads with SHA-256 before applying them. You can also compare the SHA-256 of a manually downloaded file to the value on its GitHub release page.</p></details>
+        <details><summary>What if Windows SmartScreen shows a warning?</summary><p>New indie executables may not have a reputation with SmartScreen yet. First verify the download came from the official GitHub release and its SHA-256 matches. If you trust the file and choose to proceed, select <strong>More info</strong>, then <strong>Run anyway</strong> if Windows offers it.</p></details>
+        <details><summary>Do I have to install it?</summary><p>No. Use Setup for a per-user installation, or unzip the portable release into its own folder and use START.cmd.</p></details>
+      </div>
+    </div>
+  </section>
+
+  <section class="section download" id="download" aria-labelledby="download-title">
+    <div class="wrap download-box">
+      <div><p class="eyebrow">Windows 10 (2004+) and 11 · x64</p><h2 id="download-title">Download Desktop Snow</h2>
+        <p class="release-meta" data-release-meta aria-live="polite">Windows x64</p></div>
+      <div class="download-action">
+        <a class="btn-primary" data-release-exe href="https://github.com/pusdy40k1337/desktop-snow/releases">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-4-4 4 4 4-4M5 16v4h14v-4"/></svg>
+          <span data-release-exe-label>Download for Windows</span>
+        </a>
+        <div class="download-links"><a data-release-zip hidden href="https://github.com/pusdy40k1337/desktop-snow/releases">Portable ZIP</a>
+          <a data-release-index href="https://github.com/pusdy40k1337/desktop-snow/releases">GitHub Releases</a></div>
+      </div>
+    </div>
+  </section>
 </main>
 
-<div class="toast" id="toast" role="status" aria-live="polite" hidden>
-  <span id="toastText"></span>
-</div>
-
-<script type="module" src="snow-hero.js?v=213"></script>
-<script src="app.js?v=11" defer></script>
+<footer>
+  <div class="wrap footer-in"><span>Desktop Snow</span>
+    <nav aria-label="Project links"><a href="https://github.com/pusdy40k1337/desktop-snow">GitHub</a>
+      <a data-donate aria-disabled="true">Support on Ko-fi</a><span class="donate-status" data-donate-status>Not set up yet</span>
+    </nav>
+  </div>
+</footer>
+<script type="module" src="snow-hero.js?v=214"></script>
+<script defer src="app.js?v=12"></script>
 </body>
 </html>
