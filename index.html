@@ -3,15 +3,15 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Desktop Snow | Interactive snowfall for Windows</title>
-<meta name="description" content="Watch snow settle on your windows and taskbar. Make snowballs, build snowmen and decorate your Windows desktop.">
+<title data-i18n="page.title">Desktop Snow | Interactive snowfall for Windows</title>
+<meta name="description" content="Watch snow settle on your windows and taskbar. Make snowballs, build snowmen and decorate your Windows desktop." data-i18n-content="page.description">
 <meta name="theme-color" content="#0b1018">
 <link rel="icon" href="favicon.ico">
 <link rel="canonical" href="https://pidarasiki2015.github.io/desktop-snow-site/">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Desktop Snow">
-<meta property="og:title" content="Desktop Snow | Interactive snowfall for Windows">
-<meta property="og:description" content="Snow that settles on your windows and taskbar, with snowballs, snowmen and a tiny snowplow.">
+<meta property="og:title" content="Desktop Snow | Interactive snowfall for Windows" data-i18n-content="page.title">
+<meta property="og:description" content="Snow that settles on your windows and taskbar, with snowballs, snowmen and a tiny snowplow." data-i18n-content="page.socialDescription">
 <meta property="og:url" content="https://pidarasiki2015.github.io/desktop-snow-site/">
 <meta property="og:image" content="https://pidarasiki2015.github.io/desktop-snow-site/screenshots/settings-snow.png">
 <meta name="twitter:card" content="summary_large_image">
@@ -36,13 +36,13 @@
 <link rel="preload" href="assets/models/snow-pine-b.glb?v=3" as="fetch" crossorigin>
 <link rel="preload" href="assets/models/mountain-range.glb?v=3" as="fetch" crossorigin>
 <link rel="preload" href="assets/models/ridge.glb?v=5" as="fetch" crossorigin>
-<link rel="stylesheet" href="style.css?v=19">
+<link rel="stylesheet" href="style.css?v=20">
 </head>
 <body>
-<a class="skip" href="#features">Skip to features</a>
+<a class="skip" href="#features" data-i18n="nav.skip">Skip to features</a>
 <header class="nav" id="nav">
   <div class="wrap nav-in">
-    <a class="logo" href="#top" aria-label="Desktop Snow home">
+    <a class="logo" href="#top" aria-label="Desktop Snow home" data-i18n-aria-label="nav.home">
       <svg class="flake" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round">
         <path d="M12 12V2.6"/>
         <path d="M12 4.8 9.9 2.7M12 4.8l2.1-2.1"/>
@@ -59,12 +59,12 @@
       </svg>
       <span>Desktop Snow</span>
     </a>
-    <nav class="nav-links" aria-label="Main navigation">
-      <a href="#features">Features</a>
-      <a href="#demo">Demo</a>
-      <a href="#faq">FAQ</a>
+    <nav class="nav-links" aria-label="Main navigation" data-i18n-aria-label="nav.main">
+      <a href="#features" data-i18n="nav.features">Features</a>
+      <a href="#demo" data-i18n="nav.demo">Demo</a>
+      <a href="#faq" data-i18n="nav.faq">FAQ</a>
     </nav>
-    <a class="nav-download" href="#download">Download</a>
+    <a class="nav-download" href="#download" data-i18n="nav.download">Download</a>
   </div>
 </header>
 
@@ -73,39 +73,43 @@
     <canvas class="hero-canvas" id="snowfield" aria-hidden="true"></canvas>
     <div class="wrap hero-inner">
       <div class="hero-stack">
-        <p class="eyebrow hero-spec">For Windows 10 and 11</p>
-        <h1 id="hero-title">Let it snow on your desktop</h1>
-        <p class="lead">Snow piles up on your windows and taskbar. Shake a window to send it sliding, or roll what falls into a snowball.</p>
+        <p class="eyebrow hero-spec" data-i18n="hero.platform">For Windows 10 and 11</p>
+        <h1 id="hero-title" data-i18n="hero.title">Let it snow on your desktop</h1>
+        <p class="lead" data-i18n="hero.lead">Snow piles up on your windows and taskbar. Shake a window to send it sliding, or roll what falls into a snowball.</p>
         <div class="cta-row">
           <a class="btn-primary" data-release-exe href="https://github.com/pusdy40k1337/desktop-snow/releases">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-4-4 4 4 4-4M5 16v4h14v-4"/></svg>
             <span data-release-exe-label>Download for Windows</span>
           </a>
-          <a class="quiet-link" href="#features">See what it does <span aria-hidden="true">↓</span></a>
+          <a class="quiet-link" href="#features"><span data-i18n="hero.explore">See what it does</span> <span aria-hidden="true">↓</span></a>
         </div>
         <div class="release-strip">
           <p class="release-meta" data-release-meta aria-live="polite">Windows x64</p>
-          <div class="download-links"><a data-release-zip hidden href="https://github.com/pusdy40k1337/desktop-snow/releases">Portable ZIP</a>
-            <a data-release-index href="https://github.com/pusdy40k1337/desktop-snow/releases">GitHub Releases</a>
+          <div class="download-links"><a data-release-zip hidden href="https://github.com/pusdy40k1337/desktop-snow/releases" data-i18n="downloads.portable">Portable ZIP</a>
+            <a data-release-index href="https://github.com/pusdy40k1337/desktop-snow/releases" data-i18n="downloads.index">GitHub Releases</a>
           </div>
         </div>
       </div>
     </div>
     <div class="wrap scene-tools">
-      <p class="scene-hint"><span class="scene-mark" aria-hidden="true"></span><span>Try the snow <span class="desktop-tip">· Move to leave tracks, click to make a crater</span><span class="mobile-tip">· Swipe sideways or tap</span></span></p>
-      <div class="hero-actions" role="group" aria-label="Snow scene controls">
+      <div class="hero-actions" role="group" aria-label="Snow scene controls" data-i18n-aria-label="scene.controls">
         <button class="act-btn" type="button" id="clearTrails">
         <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
           <path d="M3.5 12a8.5 8.5 0 1 0 2.6-6.1"/><path d="M3 4.2v5h5"/>
         </svg>
-        <span>Reset snow</span>
+        <span data-i18n="scene.reset">Reset snow</span>
       </button>
         <button class="act-btn" type="button" id="blizzardBtn" aria-pressed="false">
         <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
           <path d="M4 8h11.5a2.5 2.5 0 1 0-2.1-3.8"/><path d="M4 12.5h14.5a2.5 2.5 0 1 1-2.1 3.8"/><path d="M4 17h8"/>
         </svg>
-        <span>Blizzard</span>
+        <span data-i18n="scene.blizzard">Blizzard</span>
       </button>
+      </div>
+      <div class="lang-switch" role="group" aria-label="Language" data-i18n-aria-label="nav.language">
+        <button type="button" data-setlang="en" aria-pressed="true">EN</button>
+        <button type="button" data-setlang="ua" aria-pressed="false">UA</button>
+        <button type="button" data-setlang="ru" aria-pressed="false">RU</button>
       </div>
     </div>
   </section>
@@ -113,33 +117,33 @@
   <section class="section features" id="features" aria-labelledby="features-title">
     <div class="wrap feature-layout">
       <div>
-        <p class="eyebrow">On your desktop</p>
-        <h2 id="features-title">Windowsills made of snow</h2>
-        <p class="section-lead">It starts as snowfall. Give it a minute and the edges of your desktop become something you can play with.</p>
+        <p class="eyebrow" data-i18n="features.eyebrow">On your desktop</p>
+        <h2 id="features-title" data-i18n="features.title">Windowsills made of snow</h2>
+        <p class="section-lead" data-i18n="features.lead">It starts as snowfall. Give it a minute and the edges of your desktop become something you can play with.</p>
         <div class="feature-list">
-          <article><h3>Snow that sticks</h3><p>Drifts build along window tops and the taskbar. Shake a window to send its snow down to the next surface.</p></article>
-          <article><h3>Snowballs and snowmen</h3><p>Roll and throw snowballs to dent drifts. Stack three to build a snowman. You can pick him up and throw him, too.</p></article>
-          <article><h3>A tiny taskbar snowplow</h3><p>Call it from the tray or let it come out on its own. It clears the drift and topples taskbar snowmen, which rebuild in place.</p></article>
-          <article><h3>Decorate to fit your desktop</h3><p>Place trees, garlands, gifts and more. Change their color and scale without starting over.</p></article>
+          <article><h3 data-i18n="features.drifts.title">Snow that sticks</h3><p data-i18n="features.drifts.body">Drifts build along window tops and the taskbar. Shake a window to send its snow down to the next surface.</p></article>
+          <article><h3 data-i18n="features.snowmen.title">Snowballs and snowmen</h3><p data-i18n="features.snowmen.body">Roll and throw snowballs to dent drifts. Stack three to build a snowman. You can pick him up and throw him, too.</p></article>
+          <article><h3 data-i18n="features.plow.title">A tiny taskbar snowplow</h3><p data-i18n="features.plow.body">Call it from the tray or let it come out on its own. It clears the drift and topples taskbar snowmen, which rebuild in place.</p></article>
+          <article><h3 data-i18n="features.decor.title">Decorate to fit your desktop</h3><p data-i18n="features.decor.body">Place trees, garlands, gifts and more. Change their color and scale without starting over.</p></article>
         </div>
       </div>
       <figure class="product-shot">
-        <div class="window-label"><span class="scene-mark" aria-hidden="true"></span> Desktop Snow settings</div>
-        <img src="screenshots/settings-decor.png" alt="Desktop Snow settings with decoration and color controls" width="983" height="718" loading="lazy">
-        <figcaption>Adjust snowfall, decorations and behavior from the settings window</figcaption>
+        <div class="window-label"><span class="scene-mark" aria-hidden="true"></span> <span data-i18n="features.settings">Desktop Snow settings</span></div>
+        <img src="screenshots/settings-decor.png" alt="Desktop Snow settings with decoration and color controls" data-i18n-alt="features.alt" width="983" height="718" loading="lazy">
+        <figcaption data-i18n="features.caption">Adjust snowfall, decorations and behavior from the settings window</figcaption>
       </figure>
     </div>
   </section>
 
   <section class="section demo" id="demo" aria-labelledby="demo-title">
     <div class="wrap demo-layout">
-      <div><p class="eyebrow">A closer look</p><h2 id="demo-title">Set the pace of winter</h2>
-        <p class="section-lead">Go from a light dusting to a proper snowfall. Adjust how much snow settles and how it reacts to your cursor.</p>
+      <div><p class="eyebrow" data-i18n="demo.eyebrow">A closer look</p><h2 id="demo-title" data-i18n="demo.title">Set the pace of winter</h2>
+        <p class="section-lead" data-i18n="demo.lead">Go from a light dusting to a proper snowfall. Adjust how much snow settles and how it reacts to your cursor.</p>
       </div>
       <figure class="demo-slot">
         <!-- The demo video can replace this product screenshot without changing the layout. -->
-        <img src="screenshots/settings-snow.png" alt="Desktop Snow settings showing controls for snowfall and snowdrifts" width="977" height="725" loading="lazy">
-        <figcaption>Snowfall settings · Demo video to come</figcaption>
+        <img src="screenshots/settings-snow.png" alt="Desktop Snow settings showing controls for snowfall and snowdrifts" data-i18n-alt="demo.alt" width="977" height="725" loading="lazy">
+        <figcaption data-i18n="demo.caption">Snowfall settings · Demo video to come</figcaption>
       </figure>
     </div>
   </section>
@@ -147,31 +151,39 @@
   <section class="section trust" id="faq" aria-labelledby="faq-title">
     <div class="wrap trust-layout">
       <div>
-        <p class="eyebrow">Before you install</p>
-        <h2 id="faq-title">Trust &amp; FAQ</h2>
-        <p class="section-lead">The app is built in native C++20 with Direct2D, and it doesn’t send telemetry. Source code and release files are public on GitHub.</p>
-        <a class="quiet-link" href="https://github.com/pusdy40k1337/desktop-snow">Browse the source <span aria-hidden="true">↗</span></a>
+        <p class="eyebrow" data-i18n="faq.eyebrow">Before you install</p>
+        <h2 id="faq-title" data-i18n="faq.title">Trust &amp; FAQ</h2>
+        <p class="section-lead" data-i18n="faq.lead">The app is built in native C++20 with Direct2D, and it doesn’t send telemetry. Source code and release files are public on GitHub.</p>
+        <a class="quiet-link" href="https://github.com/pusdy40k1337/desktop-snow"><span data-i18n="faq.source">Browse the source</span> <span aria-hidden="true">↗</span></a>
       </div>
       <div class="faq-list">
-        <details open><summary>Will it get in the way of a game or video?</summary><p>Desktop Snow automatically hides and pauses when a fullscreen app takes over, then resumes on its own. The app aims for near-zero CPU use while paused, not while actively drawing snow.</p></details>
-        <details><summary>How do downloads and updates get checked?</summary><p>Desktop Snow verifies update downloads with SHA-256 before applying them. You can also compare the SHA-256 of a manually downloaded file to the value on its GitHub release page.</p></details>
-        <details><summary>What if Windows SmartScreen shows a warning?</summary><p>New indie executables may not have a reputation with SmartScreen yet. First verify the download came from the official GitHub release and its SHA-256 matches. If you trust the file and choose to proceed, select <strong>More info</strong>, then <strong>Run anyway</strong> if Windows offers it.</p></details>
-        <details><summary>Do I have to install it?</summary><p>No. Use Setup for a per-user installation, or unzip the portable release into its own folder and use START.cmd.</p></details>
+        <details open><summary data-i18n="faq.fullscreen.question">Will it get in the way of a game or video?</summary>
+          <div class="faq-answer"><div class="faq-answer-inner"><p data-i18n="faq.fullscreen.answer">Desktop Snow automatically hides and pauses when a fullscreen app takes over, then resumes on its own. The app aims for near-zero CPU use while paused, not while actively drawing snow.</p></div></div>
+        </details>
+        <details><summary data-i18n="faq.hash.question">How do downloads and updates get checked?</summary>
+          <div class="faq-answer"><div class="faq-answer-inner"><p data-i18n="faq.hash.answer">Desktop Snow verifies update downloads with SHA-256 before applying them. You can also compare the SHA-256 of a manually downloaded file to the value on its GitHub release page.</p></div></div>
+        </details>
+        <details><summary data-i18n="faq.smartscreen.question">What if Windows SmartScreen shows a warning?</summary>
+          <div class="faq-answer"><div class="faq-answer-inner"><p><span data-i18n="faq.smartscreen.intro">New indie executables may not have a reputation with SmartScreen yet. First verify the download came from the official GitHub release and its SHA-256 matches. If you trust the file and choose to proceed, select</span> <strong data-i18n="faq.smartscreen.more">More info</strong><span data-i18n="faq.smartscreen.then">, then</span> <strong data-i18n="faq.smartscreen.run">Run anyway</strong> <span data-i18n="faq.smartscreen.end">if Windows offers it.</span></p></div></div>
+        </details>
+        <details><summary data-i18n="faq.install.question">Do I have to install it?</summary>
+          <div class="faq-answer"><div class="faq-answer-inner"><p data-i18n="faq.install.answer">No. Use Setup for a per-user installation, or unzip the portable release into its own folder and use START.cmd.</p></div></div>
+        </details>
       </div>
     </div>
   </section>
 
   <section class="section download" id="download" aria-labelledby="download-title">
     <div class="wrap download-box">
-      <div><p class="eyebrow">Windows 10 (2004+) and 11 · x64</p><h2 id="download-title">Download Desktop Snow</h2>
+      <div><p class="eyebrow" data-i18n="downloads.platform">Windows 10 (2004+) and 11 · x64</p><h2 id="download-title" data-i18n="downloads.title">Download Desktop Snow</h2>
         <p class="release-meta" data-release-meta aria-live="polite">Windows x64</p></div>
       <div class="download-action">
         <a class="btn-primary" data-release-exe href="https://github.com/pusdy40k1337/desktop-snow/releases">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-4-4 4 4 4-4M5 16v4h14v-4"/></svg>
           <span data-release-exe-label>Download for Windows</span>
         </a>
-        <div class="download-links"><a data-release-zip hidden href="https://github.com/pusdy40k1337/desktop-snow/releases">Portable ZIP</a>
-          <a data-release-index href="https://github.com/pusdy40k1337/desktop-snow/releases">GitHub Releases</a></div>
+        <div class="download-links"><a data-release-zip hidden href="https://github.com/pusdy40k1337/desktop-snow/releases" data-i18n="downloads.portable">Portable ZIP</a>
+          <a data-release-index href="https://github.com/pusdy40k1337/desktop-snow/releases" data-i18n="downloads.index">GitHub Releases</a></div>
       </div>
     </div>
   </section>
@@ -179,12 +191,13 @@
 
 <footer>
   <div class="wrap footer-in"><span>Desktop Snow</span>
-    <nav aria-label="Project links"><a href="https://github.com/pusdy40k1337/desktop-snow">GitHub</a>
-      <a data-donate aria-disabled="true">Support on Ko-fi</a><span class="donate-status" data-donate-status>Not set up yet</span>
+    <nav aria-label="Project links" data-i18n-aria-label="footer.links"><a href="https://github.com/pusdy40k1337/desktop-snow">GitHub</a>
+      <a data-donate aria-disabled="true" data-i18n="footer.support">Support on Ko-fi</a><span class="donate-status" data-donate-status data-i18n="footer.supportStatus">Not set up yet</span>
     </nav>
   </div>
 </footer>
-<script type="module" src="snow-hero.js?v=214"></script>
-<script defer src="app.js?v=12"></script>
+<script type="module" src="snow-hero.js?v=215"></script>
+<script defer src="i18n.js?v=1"></script>
+<script defer src="app.js?v=13"></script>
 </body>
 </html>

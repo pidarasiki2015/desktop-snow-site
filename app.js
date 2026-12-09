@@ -76,19 +76,27 @@ const DONATE_URL = 'https://ko-fi.com/yourname';
     return null;
   }
 
+  const { t, locale } = DesktopSnowI18n;
+  let currentRelease = null;
+
   function formatSize(bytes) {
-    if (bytes < 1024) return bytes + ' B';
-    if (bytes < 1024 * 1024) return Math.round(bytes / 1024) + ' KB';
-    return (bytes / (1024 * 1024)).toFixed(1) + ' MB';
+    const number = (value, digits = 0) => new Intl.NumberFormat(locale(), {
+      minimumFractionDigits: digits, maximumFractionDigits: digits
+    }).format(value);
+    const unit = (value, digits, key) => number(value, digits) + '\u00a0' + t(key);
+    if (bytes < 1024) return unit(bytes, 0, 'units.b');
+    if (bytes < 1024 * 1024) return unit(Math.round(bytes / 1024), 0, 'units.kb');
+    return unit(bytes / (1024 * 1024), 1, 'units.mb');
   }
 
-  function renderRelease(release) {
+  function renderRelease() {
+    const release = currentRelease;
     const exe = release && release.exe;
     const zip = release && release.zip;
     each('[data-release-exe]', link => {
       link.href = exe ? exe.browser_download_url : RELEASES;
       const label = link.querySelector('[data-release-exe-label]');
-      if (label) label.textContent = exe ? 'Download for Windows' : 'View Windows downloads';
+      if (label) label.textContent = t(exe ? 'downloads.direct' : 'downloads.fallback');
     });
     each('[data-release-zip]', link => {
       link.hidden = !zip;
@@ -96,7 +104,7 @@ const DONATE_URL = 'https://ko-fi.com/yourname';
       else link.removeAttribute('href');
     });
     each('[data-release-meta]', el => {
-      el.textContent = release ? release.tag + ' · ' + (exe ? formatSize(exe.size) : 'ZIP ' + formatSize(zip.size)) : '';
+      el.textContent = release ? release.tag + ' · ' + (exe ? formatSize(exe.size) : t('downloads.zip') + ' ' + formatSize(zip.size)) : '';
       el.hidden = !release;
     });
     each('[data-release-index]', link => { link.href = RELEASES; });
@@ -105,17 +113,21 @@ const DONATE_URL = 'https://ko-fi.com/yourname';
   async function initRelease() {
     const cached = readCache();
     if (cached) {
-      renderRelease(cached);
+      currentRelease = cached;
+      renderRelease();
       return;
     }
     const release = await fetchRelease();
     if (release) {
       try { sessionStorage.setItem(CACHE_KEY, JSON.stringify({ at: Date.now(), ...release })); } catch (_) {}
     }
-    renderRelease(release);
+    currentRelease = release;
+    renderRelease();
   }
 
   function init() {
+    DesktopSnowI18n.init(renderRelease);
+    renderRelease();
     const donateUrl = new URL(DONATE_URL);
     const donateReady = donateUrl.origin === 'https://ko-fi.com' &&
       donateUrl.pathname.length > 1 && donateUrl.pathname.replace(/\/$/, '') !== '/yourname';

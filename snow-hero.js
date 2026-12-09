@@ -149,8 +149,10 @@ function init() {
      Композер и FXAA убраны — они стоили лишний полноэкранный RT и проход. */
   const maxAniso = renderer.capabilities.getMaxAnisotropy();
 
+  let sceneFrames = 0;   // debug counter includes one-time/resize/manual draws
   function renderFrame() {
     renderer.render(scene, camera);
+    if (DEBUG) sceneFrames++;
   }
 
   /* низкий скользящий лунный свет: жёсткий контровой ключ сбоку-сзади */
@@ -2364,20 +2366,12 @@ function init() {
     /* размер хлопьев осыпания в метрах → пиксели буфера */
     shedMat.uniforms.uPx.value = (H * renderer.getPixelRatio()) / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2));
     uHalfH.value = H * renderer.getPixelRatio() * 0.5;
-    renderFrame();   /* без мигания передних елей при ресайзе */
-  }
-
-  if ('ResizeObserver' in window) {
-    const ro = new ResizeObserver(function () { clearTimeout(resize._t); resize._t = setTimeout(resize, 110); });
-    ro.observe(hero);
-  } else {
-    window.addEventListener('resize', resize);
   }
 
   /* ---------------- кадр ---------------- */
 
   let raf = 0, lastTs = 0, fps = 0, fpsAcc = 0, fpsFrames = 0;
-  let logicMs = 0;
+  let logicMs = 0, frameDt = 0;
   let camFrozen = false;   /* только debug: стабильный кадр для сравнения снимков */
 
   // Stop the ping-pong pass once the map is flat. At the shader's maximum
@@ -2509,11 +2503,22 @@ function init() {
     renderFrame();
   }
 
+  const staticScene = reduceMotion || STILL;
+  let heroVisible = !('IntersectionObserver' in window);
+  let modelsSettled = false, compiling = false, revealPending = false, revealed = false;
+  let resizePending = true, staticRepaintPending = false;
+
+  function canRender() {
+    return heroVisible && !document.hidden;
+  }
+
   function frame(ts) {
-    raf = requestAnimationFrame(frame);
+    raf = 0;
+    if (!canRender()) return;
     const realDt = lastTs && ts > lastTs ? (ts - lastTs) / 1000 : 0;
     lastTs = ts;
     const dt = realDt ? Math.min(realDt, 0.05) : 0.016;
+    if (DEBUG) frameDt = dt;
     if (realDt) updateFps(realDt);
 
     fpsAcc += realDt; if (realDt) fpsFrames++;
@@ -2521,49 +2526,85 @@ function init() {
 
     stepLogic(dt);
     renderOnce();
+    raf = requestAnimationFrame(frame);
   }
 
-  resize();
+  function requestReveal() {
+    revealPending = true;
+    syncLifecycle();
+  }
 
-  /* сцена показывается только целиком: модели + шейдеры + карта теней, затем
-     canvas проявляется (opacity 0 → 1 за 0.7 с, .hero-canvas.is-ready) */
-  let revealed = false;
-  function startLoop() {
-    if (reduceMotion || STILL) { renderOnce(); return; }
-    if (!raf && !document.hidden) {
-      lastTs = 0; fpsAcc = 0; fpsFrames = 0; hudAcc = 0; hudN = 0;
+  function syncLifecycle() {
+    if (!canRender()) {
+      if (raf) { cancelAnimationFrame(raf); raf = 0; }
+      if (staticScene && revealed) staticRepaintPending = true;
+      return;
+    }
+
+    const resized = resizePending;
+    if (resized) { resizePending = false; resize(); }
+    if (!revealed && revealPending) {
+      refreshShadows();
+      renderOnce();
+      // Objects, models and lights are static in world space. The camera
+      // updates separately; snow and branch motion use buffers or uniforms.
+      scene.matrixWorldAutoUpdate = false;
+      revealed = true;
+      canvas.classList.add('is-ready');
+      models.readyMs = Math.round(performance.now());
+    } else if (!revealed && modelsSettled && !compiling) {
+      compiling = true;
+      if (renderer.compileAsync && renderer.extensions.has('KHR_parallel_shader_compile')) {
+        renderer.compileAsync(scene, camera).then(requestReveal, requestReveal);
+      } else {
+        renderer.compile(scene, camera);
+        requestReveal();
+      }
+    } else if (revealed && staticScene && (resized || staticRepaintPending)) {
+      staticRepaintPending = false;
+      renderOnce();
+    }
+
+    if (revealed && !staticScene && !raf) {
+      // The clock starts at resume, not at the last frame before hiding.
+      lastTs = performance.now();
+      fpsAcc = 0; fpsFrames = 0; hudAcc = 0; hudN = 0;
       raf = requestAnimationFrame(frame);
     }
   }
-  function reveal() {
-    if (revealed) return;
-    revealed = true;
-    refreshShadows();
-    renderOnce();
-    // Objects, models and lights are static in world space. The camera
-    // updates separately; snow and branch motion use buffers or uniforms.
-    scene.matrixWorldAutoUpdate = false;
-    requestAnimationFrame(function () {
-      canvas.classList.add('is-ready');
-      models.readyMs = Math.round(performance.now());
-      startLoop();
-    });
-  }
-  Promise.all(modelLoads).then(function () {
-    /* асинхронная компиляция только при KHR_parallel_shader_compile, иначе обычная */
-    if (renderer.compileAsync && renderer.extensions.has('KHR_parallel_shader_compile')) {
-      renderer.compileAsync(scene, camera).then(reveal, reveal);
-    } else {
-      renderer.compile(scene, camera);
-      reveal();
-    }
-  });
-  setTimeout(reveal, 15000);   /* зависшая сеть: не держим сцену скрытой бесконечно */
 
-  document.addEventListener('visibilitychange', function () {
-    if (document.hidden) { if (raf) { cancelAnimationFrame(raf); raf = 0; } }
-    else if (revealed) startLoop();
+  function requestResize() {
+    resizePending = true;
+    syncLifecycle();
+  }
+
+  if ('ResizeObserver' in window) {
+    let resizeTimer = 0;
+    const ro = new ResizeObserver(function () {
+      clearTimeout(resizeTimer);
+      resizeTimer = setTimeout(requestResize, 110);
+    });
+    ro.observe(hero);
+  } else {
+    window.addEventListener('resize', requestResize);
+  }
+
+  if ('IntersectionObserver' in window) {
+    const visibility = new IntersectionObserver(function (entries) {
+      const entry = entries[entries.length - 1];
+      heroVisible = entry.isIntersecting && entry.intersectionRatio >= 0.01;
+      syncLifecycle();
+    }, { threshold: 0.01 });
+    visibility.observe(hero);
+  }
+  document.addEventListener('visibilitychange', syncLifecycle);
+
+  Promise.all(modelLoads).then(function () {
+    modelsSettled = true;
+    syncLifecycle();
   });
+  setTimeout(requestReveal, 15000);   /* зависшая сеть: первый видимый кадр не ждёт бесконечно */
+  syncLifecycle();
 
   /* ---------------- debug ---------------- */
 
@@ -2574,6 +2615,10 @@ function init() {
       stats: function () {
         return {
           mode: 'three:' + THREE.REVISION,
+          sceneFrames: sceneFrames,
+          frameDt: frameDt,
+          rafActive: raf !== 0,
+          heroVisible: heroVisible,
           sim: simOK ? 'gpu:' + SIM : 'off',
           softGL: softGL,
           fps: Math.round(fps * 10) / 10,
