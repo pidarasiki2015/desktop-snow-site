@@ -114,8 +114,8 @@ h1 {
   text-wrap: balance;
 }
 .lead { margin-top: 16px; max-width: 46ch; color: var(--secondary); font-size: 18px; line-height: 1.5; }
-.cta-row, .download-links { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; }
-.cta-row { margin-top: 20px; justify-content: center; }
+.download-links { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; }
+.cta-row { margin-top: 24px; }
 .btn-primary {
   display: inline-flex;
   align-items: center;
@@ -135,33 +135,35 @@ h1 {
 }
 .btn-primary:hover { background: #dfeaf3; }
 .hero .btn-primary {
-  height: 44px;
-  min-height: 44px;
-  padding: 0 20px;
-  border-radius: 10px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
+  min-height: 46px;
+  padding-inline: 22px;
 }
-/* Keep the scene and the download button as the focus. */
+
 .hero-explore {
   display: inline-flex;
+  flex-direction: column;
   align-items: center;
-  gap: 6px;
+  justify-content: center;
+  gap: 4px;
+  margin-top: 18px;
   min-height: 44px;
-  padding-inline: 4px;
-  color: #f2f7fc;
+  padding-inline: 12px;
+  color: var(--ink);
   font-size: 14px;
+  line-height: 1.4;
   text-decoration: none;
-  white-space: nowrap;
 }
-.hero-explore:hover, .hero-explore:focus-visible,
-.release-strip a:hover, .release-strip a:focus-visible {
-  color: #fff;
-  text-decoration: underline;
-  text-underline-offset: 3px;
+.hero-explore svg {
+  width: 13px;
+  height: 8px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  transition: transform .16s var(--ease);
 }
+.hero-explore:hover svg { transform: translateY(2px); }
 
 .btn-primary svg, .act-btn svg { width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
 .quiet-link, .download-links { color: var(--secondary); font-size: 14px; }
@@ -170,20 +172,39 @@ h1 {
 .hero a, .hero button { pointer-events: auto; }
 .release-meta { min-height: 20px; margin-top: 12px; color: var(--muted); font: 400 13px/20px ui-monospace, "Cascadia Mono", monospace; font-variant-numeric: tabular-nums; }
 .download-links { margin-top: 4px; }
-/* A little shadow keeps the text legible without a plate over the snow. */
-.hero-explore, .release-strip { text-shadow: 0 1px 3px #040a14, 0 0 8px #040a14; }
+.hero-explore, .release-strip { text-shadow: 0 1px 2px rgb(4 10 20 / 72%); }
 .release-strip {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   justify-content: center;
   flex-wrap: wrap;
-  gap: 4px 14px;
-  margin-top: 12px;
+  gap: 0 14px;
+  margin-top: 8px;
+  font-size: 14px;
+  line-height: 1.4;
 }
-.release-strip .release-meta { margin-top: 0; color: #d7e4ef; }
-.release-strip .download-links { justify-content: center; gap: 4px 14px; margin-top: 0; color: #f2f7fc; font-size: 13px; }
+.release-strip .release-meta {
+  margin: 0;
+  min-height: 0;
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+  color: #e1eaf3;
+}
+.release-strip .download-links {
+  justify-content: center;
+  gap: 0 14px;
+  margin: 0;
+  color: var(--ink);
+  font: inherit;
+}
+.release-strip a {
+  padding-block: 4px;
+  text-decoration-color: rgb(239 243 248 / 58%);
+}
+.release-strip a:hover, .release-strip a:focus-visible,
+.hero-explore:hover, .hero-explore:focus-visible { color: #fff; }
+.release-strip a:hover, .release-strip a:focus-visible { text-decoration-color: currentColor; }
 .hero .lead { color: var(--ink); text-shadow: 0 1px 2px #040a14; }
-.release-strip a { padding-block: 4px; text-decoration: none; }
 
 .scene-tools {
   display: flex;
@@ -336,7 +357,6 @@ figcaption { padding: 8px 8px 4px; color: var(--muted); font-size: 13px; }
   .lead { font-size: 16px; }
   .section { padding-block: 64px; }
   .feature-layout, .demo-layout, .trust-layout { grid-template-columns: minmax(0, 1fr); gap: 24px; }
-  .hero .cta-row { gap: 8px; }
   .hero .btn-primary { padding-inline: 16px; }
   .demo-slot { justify-self: start; }
   .download-box { align-items: flex-start; flex-direction: column; gap: 24px; }
@@ -351,7 +371,8 @@ figcaption { padding: 8px 8px 4px; color: var(--muted); font-size: 13px; }
   h1 { font-size: 34px; }
   .hero .lead { margin-top: 12px; font-size: 15px; }
   .hero .cta-row { margin-top: 16px; }
-  .release-strip { margin-top: 8px; }
+  .release-strip { font-size: 13px; }
+  .hero-explore { margin-top: 10px; }
 }
 @media (max-height: 620px) and (min-width: 761px) {
   h1 { font-size: 48px; }
