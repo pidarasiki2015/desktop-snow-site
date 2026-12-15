@@ -305,18 +305,28 @@
    if(video){video.pause();video.removeAttribute('src');video.load()}
    media.replaceChildren();
  });
- if(scene.dataset.recordingSrc){
-   const watch=$('#watch-demo');watch.hidden=false;
-   watch.addEventListener('click',()=>{
+ const watch=$('#watch-demo');
+ if(watch&&scene.dataset.recordingSrc&&typeof viewer.showModal==='function'){
+   watch.setAttribute('aria-haspopup','dialog');
+   watch.setAttribute('aria-controls','viewer');
+   watch.addEventListener('click',e=>{
+     if(e.button||e.ctrlKey||e.metaKey||e.shiftKey||e.altKey)return;
+     e.preventDefault();
+     if(viewer.open)return;
      const v=document.createElement('video');
-     v.controls=v.muted=v.playsInline=true;v.preload='none';
+     v.controls=true;v.playsInline=true;v.preload='none';v.tabIndex=0;
+     v.setAttribute('aria-label',t('demo.videoStatus'));
      if(scene.dataset.recordingPoster)v.poster=scene.dataset.recordingPoster;
      v.addEventListener('error',()=>{
        if(!viewer.open||!media.contains(v))return;
-       const msg=document.createElement('p');msg.textContent=t('demo.videoError');media.replaceChildren(msg);
+       const msg=document.createElement('p');msg.textContent=t('demo.videoError')+' ';
+       const link=document.createElement('a');link.href=watch.href;link.textContent=t('demo.videoDirect');
+       msg.append(link);media.replaceChildren(msg);
      });
      caption.textContent=t('demo.videoStatus');media.replaceChildren(v);
-     viewer.showModal();v.src=scene.dataset.recordingSrc;v.play().catch(()=>{});
+     viewer.showModal();
+     // Attach the media only now, in response to the user's activation.
+     v.src=scene.dataset.recordingSrc;v.play().catch(()=>{});
    });
  }
  controls.forEach(q=>$(q).hidden=false); accessible(task,'demo.taskMin');

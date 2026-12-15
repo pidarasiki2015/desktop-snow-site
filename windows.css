@@ -170,3 +170,14 @@
 .enhanced .switch [role=tab]:focus-visible{outline:2px solid #285b87;outline-offset:-3px;border-radius:4px}
 
 #viewer .media img{width:auto;height:auto;object-fit:contain}
+
+/* A small entry point; the film stays unloaded until activation. */
+#watch-demo{display:inline-grid;grid-template-columns:96px minmax(0,1fr);align-items:center;gap:12px;max-width:100%;margin-top:20px;padding:6px 12px 6px 6px;color:#21394f;text-decoration:none;background:#edf2f6;border:1px solid #d8e2eb;border-radius:9px}
+#watch-demo:hover{background:#e3edf5;color:#064780}
+.recording-still{position:relative;display:block;aspect-ratio:16/9;overflow:hidden;border-radius:5px;background:#2b4059}
+.recording-still img{display:block;width:100%;height:100%;object-fit:cover}
+.recording-still svg{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:29px;height:29px;padding:4px;background:#09182cc9;border:1px solid #f6fbff73;border-radius:50%;color:white}
+.recording-text{min-width:0;display:grid;gap:2px;line-height:1.23;font-size:12px;color:#4a6176}
+.recording-text strong{font-size:14px;font-weight:650;color:#21394f}
+#viewer .media video{object-fit:contain}
+@media(max-width:420px){#watch-demo{grid-template-columns:82px minmax(0,1fr);gap:9px}.recording-text strong{font-size:13px}}
