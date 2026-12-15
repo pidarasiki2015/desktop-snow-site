@@ -1,4 +1,4 @@
-/* WindowDesk 04: window controls and hitless drag handoff. */
+/* WindowDesk 06: window controls and hitless drag handoff. */
 (() => {
  'use strict';
  const $ = q => document.querySelector(q);
@@ -24,7 +24,7 @@
  }
  function reset() {
    clearTimeout(gestureTimer);
-   snow.stopShake();
+   snow.stopShake();snow.endDrag();
    phase(0);
  }
  function flurry(power=1,dir=1,manual=false) {
@@ -34,7 +34,7 @@
    gestureTimer=setTimeout(()=>phase(2),1000);
  }
  function position(dx,dy){
-   x=dx;y=dy;panel.style.setProperty('--x',dx+'px');panel.style.setProperty('--y',dy+'px');snow.move(dx,dy);
+   x=dx;y=dy;snow.move(dx,dy);
  }
  function keepVisible(){
    if(panel.hidden)return;
@@ -70,7 +70,7 @@
  grip.addEventListener('pointerdown',e=>{
    if(!e.isPrimary||e.button!==0)return;
    const d=desktop.getBoundingClientRect(),b=panel.getBoundingClientRect();
-   gesture={id:e.pointerId,sx:e.clientX,sy:e.clientY,ox:x,oy:y,px:e.clientX,py:e.clientY,pt:e.timeStamp,velocity:0,peak:0,reversal:0,lastSign:0,moved:false,
+   gesture={id:e.pointerId,sx:e.clientX,sy:e.clientY,ox:x,oy:y,px:x,py:y,pt:e.timeStamp,vx:0,vy:0,moved:false,
     xMin:x+d.left+8-b.left,xMax:x+d.right-8-b.right,
     yMin:y+d.top+Math.max(100,b.width*.205)-b.top,yMax:y+d.bottom-22-b.bottom};
    grip.setPointerCapture(e.pointerId);
@@ -79,24 +79,22 @@
    const g=gesture;if(!g||e.pointerId!==g.id)return;
    const dx=e.clientX-g.sx,dy=e.clientY-g.sy;
    if(Math.hypot(dx,dy)>6)g.moved=true;
-   if(g.moved){
-     if(!reduced.matches)position(clamp(g.ox+dx,g.xMin,g.xMax),clamp(g.oy+dy,g.yMin,g.yMax));
-     const dt=clamp(e.timeStamp-g.pt,9,120),dd=e.clientX-g.px;
-     const v=1000*Math.hypot(dd,e.clientY-g.py)/dt;
-     g.velocity=g.velocity*.42+v*.58;g.peak=Math.max(g.peak,g.velocity);
-     if(Math.abs(dd)>6){const sign=Math.sign(dd);if(g.lastSign&&g.lastSign!==sign&&g.velocity>400)g.reversal++;g.lastSign=sign}
-     g.px=e.clientX;g.py=e.clientY;g.pt=e.timeStamp;
+   if(g.moved&&!reduced.matches){
+     const nx=clamp(g.ox+dx,g.xMin,g.xMax),ny=clamp(g.oy+dy,g.yMin,g.yMax);
+     const elapsed=e.timeStamp-g.pt,dt=clamp(elapsed,6,92),k=1-Math.exp(-dt/38);
+     const vx=1000*(nx-g.px)/dt,vy=1000*(ny-g.py)/dt;
+     if(elapsed>120){g.vx=0;g.vy=0}
+     g.vx+=k*(vx-g.vx);g.vy+=k*(vy-g.vy);
+     snow.drag(g.vx,g.vy);position(nx,ny);
+     g.px=nx;g.py=ny;g.pt=e.timeStamp;
    }
  });
  grip.addEventListener('pointerup',e=>{
-   const g=gesture;if(!g||g.id!==e.pointerId)return;gesture=null;
-   const distance=Math.hypot(e.clientX-g.sx,e.clientY-g.sy);
-   if(!g.moved){flurry();return;}
-   if((g.peak>695&&distance>37)||g.reversal>0){
-     flurry(clamp((g.peak-500)/850+.38+g.reversal*.18,.4,1),g.lastSign,true);
-   }
+   const g=gesture;if(!g||g.id!==e.pointerId)return;
+   gesture=null;snow.endDrag();
+   if(!g.moved)flurry();
  });
- grip.addEventListener('lostpointercapture',()=>{gesture=null});
+ for(const event of ['pointercancel','lostpointercapture'])grip.addEventListener(event,()=>{gesture=null;snow.endDrag()});
  task.addEventListener('click',()=>toggle(panel.hidden||intro.hidden));
  $('#close').addEventListener('click',()=>toggle(false));
  minimize.addEventListener('click',()=>{reset();compact(!intro.hidden);snow.geometry()});
@@ -159,6 +157,23 @@
  try{snowfall=localStorage.getItem('desktop_snow_preview_snow')!=='off'}catch(_){}
  const switcher=$('#snow-toggle');switcher.setAttribute('aria-pressed',String(snowfall));snow.setEnabled(snowfall);
  switcher.addEventListener('click',()=>{snowfall=!snowfall;switcher.setAttribute('aria-pressed',String(snowfall));snow.setEnabled(snowfall);try{localStorage.setItem('desktop_snow_preview_snow',snowfall?'on':'off')}catch(_){}});
+ const intensityInput=$('#snow-intensity'),intensityOutput=$('#intensity-value'),intensityNames=['tray.light','tray.normal','tray.heavy','tray.storm'];
+ function updateIntensity(change=false){
+   const value=clamp(intensityInput.valueAsNumber||0,0,3),key=intensityNames[value],name=t(key);
+   label(intensityOutput,key);intensityInput.setAttribute('aria-valuetext',name);
+   document.querySelector('#intensity').style.setProperty('--amount',(value/3*100)+'%');
+   if(change){
+     snow.setIntensity(value);
+     try{localStorage.setItem('desktop_snow_preview_intensity',String(value))}catch(_){}
+   }
+ }
+ try {
+   const saved=localStorage.getItem('desktop_snow_preview_intensity');
+   if(saved!==null&&/^[0-3]$/.test(saved))intensityInput.value=saved;
+ }catch(_){}
+ intensityInput.addEventListener('input',()=>updateIntensity(true));
+ new MutationObserver(()=>updateIntensity()).observe(document.documentElement,{attributes:true,attributeFilter:['lang']});
+ updateIntensity(true);
  const buttons=[...document.querySelectorAll('[data-shot]')];
  const shots=[...document.querySelectorAll('.shot')];
  function select(name){

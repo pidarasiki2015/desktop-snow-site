@@ -2,13 +2,13 @@
 .scene,.scene button,.scene a{font-family:var(--system)}
 .desktop{min-height:max(575px,calc(100svh - var(--bar)));padding-top:100px;padding-bottom:72px}
 .float{width:clamp(480px,41.2vw,620px)}
-.window{background:#f5f6f8;border:1px solid #e0e5eb;border-radius:9px;box-shadow:0 28px 52px #0a172b51,0 3px 10px #0d1b303b}
-.caption{background:#f1f4f8;border-bottom:1px solid #e7ebf1;color:#253343;height:32px;border-radius:8px 8px 0 0;font-size:12px}
+.window{background:#eef1f4;border:1px solid #c6cfd9;border-radius:9px;box-shadow:0 28px 52px #0a172b51,0 3px 10px #0d1b303b}
+.caption{background:#d8dfe7;border-bottom:1px solid #c8d1db;color:#253343;height:32px;border-radius:8px 8px 0 0;font-size:12px}
 #grip{padding:0 0 0 13px;gap:8px}
 #grip .i{width:16px;height:16px;color:#1757a1;stroke-width:1.9}
 .controls button{width:46px;height:31px;margin:0}
 .controls .i{width:14px;height:14px;stroke-width:1.65}
-.controls button:hover{background:#dde4ec}
+.controls button:hover{background:#c9d3df}
 .controls #close{border-radius:0 8px 0 0}
 .controls #close:hover{background:#bf1a30}
 .intro,.float.centered .intro{padding:clamp(25px,3.2vw,45px)}
@@ -139,3 +139,14 @@
 .demo-actions{flex-wrap:wrap;column-gap:8px;row-gap:0}
 .scene[data-snow="still"] .sweep-tip{display:none}
 @media(hover:none),(pointer:coarse),(prefers-reduced-motion:reduce){.sweep-tip{display:none}}
+
+.bar .tray-btn#start{display:grid;place-items:center;padding:0;text-align:center}
+.bar .tray-btn#start .i{width:20px;height:20px;margin:0}
+#intensity{margin:13px 0 4px;padding:10px 12px 8px;display:grid;grid-template-columns:1fr auto;align-items:center;column-gap:6px;border:1px solid #d4dfeb;border-radius:7px;background:#fff8;line-height:1.35}
+#intensity label{font-size:13px;font-weight:650}
+#intensity output{font-size:12px;color:#425c74}
+#snow-intensity{grid-column:1/-1;display:block;margin:4px 0 0;width:100%;min-height:25px;touch-action:pan-y;accent-color:#176ba7;cursor:pointer}
+#snow-intensity:focus-visible{outline:2px solid #176ba7;outline-offset:1px;border-radius:4px}
+
+.float[data-dragging=true] .window{box-shadow:0 12px 28px #0a172b44,0 2px 7px #0d1b3028}
+.float[data-dragging=true] .perch{filter:none}

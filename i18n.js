@@ -5,7 +5,13 @@ const DesktopSnowI18n = (() => {
   const languages = ['en', 'ua', 'ru'];
   const locales = { en: 'en', ua: 'uk', ru: 'ru' };
   const copy = {
-    "demo.sweep": ["Brush the snow off with your cursor","Змети сніг курсором","Сметай снег курсором"],
+    "tray.intensity": ["Snow intensity","Інтенсивність снігу","Интенсивность снега"],
+    "tray.light": ["Light","Легкий","Слабый"],
+    "tray.normal": ["Normal","Звичайний","Обычный"],
+    "tray.heavy": ["Heavy","Сильний","Сильный"],
+    "tray.storm": ["Blizzard","Хуртовина","Метель"],
+
+    "demo.sweep": ["Brush the window or taskbar","Змети сніг із вікна чи панелі","Сметай снег с окна или панели"],
     "tray.start": ["Start","Пуск","Пуск"],
     "tray.search": ["Search","Пошук","Поиск"],
     "tray.query": ["Search this page","Пошук на сторінці","Поиск по странице"],
@@ -30,7 +36,7 @@ const DesktopSnowI18n = (() => {
     "units.b": ['B', 'Б', 'Б'],
     "units.kb": ['KB', 'КБ', 'КБ'],
     "units.mb": ['MB', 'МБ', 'МБ'],
-    "page.title": ["Desktop Snow · WindowDesk 05","Desktop Snow · WindowDesk 05","Desktop Snow · WindowDesk 05"],
+    "page.title": ["Desktop Snow · WindowDesk 06","Desktop Snow · WindowDesk 06","Desktop Snow · WindowDesk 06"],
     "hero.lead": ["Snow piles up on your windows and taskbar. Give a window a shake to send it flying.","Сніг лягає на вікна й панель завдань. Струси вікно, і сніг посиплеться вниз.","Снег ложится на окна и панель задач. Встряхни окно, и сугроб осыплется."],
     "hero.platform": ["Free · Windows 10 & 11, x64","Безкоштовно · Windows 10 і 11, x64","Бесплатно · Windows 10 и 11, x64"],
     "demo.label": ["Interactive demo","Інтерактивне демо","Интерактивное демо"],

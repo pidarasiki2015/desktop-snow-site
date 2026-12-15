@@ -1,30 +1,34 @@
-/* WindowDesk 05 · Canvas 2D. Classic Desktop Snow powder and rounded snow ledges. */
+/* WindowDesk 06 · Canvas 2D. Classic Desktop Snow powder and rounded snow ledges. */
 'use strict';
 window.createDeskSnow=({desktop,panel,win,clock})=>{
  const cap=document.getElementById('window-snow'),scene=document.getElementById('scene-snow');
  const ctx=scene.getContext('2d'),rim=cap.getContext('2d'),host=desktop.closest('.scene');
- const noEffect={shed(){},move(){},geometry(){},setEnabled(){},stopShake(){}};
+ const translate=(x,y)=>'translate('+x.toFixed(3)+'px,'+y.toFixed(3)+'px)';
+ const noEffect={shed(){},move(x,y){panel.style.transform=translate(x,y)},geometry(){},setEnabled(){},stopShake(){},setIntensity(){},drag(){},endDrag(){}};
  if(!ctx||!rim)return noEffect;
  const reduced=matchMedia('(prefers-reduced-motion: reduce)'),mobile=matchMedia('(max-width:740px)');
  const clamp=(n,a,b)=>Math.max(a,Math.min(b,n)),mix=(a,b,x)=>a+(b-a)*x;
  const rand=(a,b)=>mix(a,b,Math.random()), smooth=x=>x*x*(3-2*x);
- const N=72,F=100,STEP=1/120, BEAT=1000/60, CAPTOP=37,CAPHEIGHT=52,BLEED=4,R=8;
+ const N=72,F=144,STEP=1/120, BEAT=1000/60, CAPTOP=37,CAPHEIGHT=52,BLEED=4,R=8;
  const m=new Float32Array(N),vis=new Float32Array(N),profile=new Float32Array(N),foot=new Float32Array(N);
- const floor=Float32Array.from({length:F},(_,i)=>1.1+Math.sin(i*.44)*.56+Math.cos(i*.16)*.31);
+ const floor=Float32Array.from({length:F},(_,i)=>1.85+Math.sin(i*.27)*.75+Math.cos(i*.12)*.55);
+ const intensitys=[.58,1,1.49,1.92];
+ let intensity=1, vxDrag=0,vyDrag=0,dragClock=0,dragFresh=-100,dragging=false,slidingDrag=false,dragMass=0,dragBursts=0;
+ let floorSwept=0,cursorFloorMass=0,lastFloorSweep=-1000;
  const layers=[.31,.51,.72,.87],stride=40;
  let W=0,H=0, ratio=1, capR=1,edgeR=1,shades,floorShade, count=0,level=0, contactBrush,granuleBrush;
- let X=0,Y=0,originX=0,originY=0,width=0,height=0,hasWindow=true,pageX=0,pageY=0;
+ let X=0,Y=0,shownX=0,shownY=0,originX=0,originY=0,width=0,height=0,hasWindow=true,pageX=0,pageY=0;
  let oldX=0,oldY=0,wx=0,wy=0,lag=0,next=0,last=0,sim=0,id=0,reflow=0;
  let shakeStarted=-1,arm=0,shakeIssued=0,gesture=null,lastShed=-100;
  let settling=0,lastCap=-100,lastFloor=-100,capDirty=true, floorDirty=true;
  let observed=false,enabled=true,active=false,clockAt=0, wind=2,windTo=9,gust=0;
  let hits=0,frames=0,rebuilds=0,mean=0,jank=0,busy=0,good=0,leftWater=0,rightWater=0;
  let slides=0,slideMass=0,manualMass=0,spillClock=0,stage=0,drawCounter=0,lastSlide=0,slideSide=0;
- const limit=72, ambient=Array.from({length:184},()=>({x:0,y:0,ox:0,oy:0,z:0,s:0,v:0,dx:0,a:0,rate:0}));
+ const limit=92, ambient=Array.from({length:242},()=>({x:0,y:0,ox:0,oy:0,z:0,s:0,v:0,dx:0,a:0,rate:0}));
  const loose=Array.from({length:limit},()=>({x:0,y:0,ox:0,oy:0,s:0,vx:0,vy:0,g:0,age:0,end:0,kind:0,tex:0,volume:0,lip:0,side:0,broke:false}));
  let nl=0;
  const flakesLayer=desktop.querySelector('#snow-crystals');
- const brushFrame=new Float32Array(N),brushInput=new Float32Array(24*4);
+ const brushFrame=new Float32Array(N),glassFrame=new Float32Array(F),brushInput=new Float32Array(24*4);
  let qStart=0,qEnd=0,px=0,py=0,pt=-100,swept=0,cursorMass=0,cursorShots=0,lastSweep=-1000;
  let slideStarted=0,detaches=0,tracks=false,traceX=0,traceY=0,traceV=0;
 
@@ -48,15 +52,10 @@ window.createDeskSnow=({desktop,panel,win,clock})=>{
  }
  // Same principle as the app's antialiased flake bitmap: soft edge, small dense core.
  for(let i=0;i<4;i++){blob(ORIGIN[i],20,17,i===3?.95:.84)}
- // Native loose snow is overlapping little spheres and a soft shadow, never outlined discs.
+ // Airborne grains use independent soft bodies, not bonded disks.
  for(let i=4;i<12;i++){
-   const x=ORIGIN[i],start=(i-3)*.77;
-   blob(x,22,14,.20);
-   for(let k=0;k<5+i%2;k++){
-     const th=start+k*2.39996,r0=5+(k*3+i*7)%6.4;
-     blob(x+Math.cos(th)*(6.2+(k%2)*2),19+Math.sin(th)*5,r0,.87);
-   }
-   for(let k=0;k<6;k++){const th=start+k*2.72;blob(x+Math.cos(th)*12,19+Math.sin(th)*9,1.1+(k%3)*.42,.53)}
+   const x=ORIGIN[i],rad=14+(i%4),ox=(i%3-1)*.85,oy=(i%2-.5)*1.1;
+   blob(x+ox,20+oy,rad,.96);
  }
  blob(ORIGIN[12],20,18,.46);blob(ORIGIN[13],20,16,.65);
 
@@ -98,7 +97,7 @@ window.createDeskSnow=({desktop,panel,win,clock})=>{
    }
    add(path);return img.toDataURL('image/png');
  }
- const crystals=[], crystalSet=flakesLayer?[0,1,2,3].map(icon):[], crystalLimit=13;
+ const crystals=[], crystalSet=flakesLayer?[0,1,2,3].map(icon):[], crystalLimit=15;
  if(flakesLayer)for(let i=0;i<crystalLimit;i++){
    const el=document.createElement('img');el.alt='';el.draggable=false;el.decoding='sync';
    el.src=crystalSet[i%crystalSet.length]; flakesLayer.append(el); crystals.push({el,x:0,y:0,ox:0,oy:0,s:0,p:0,op:0,spin:0,v:0,d:0,phase:0});
@@ -107,11 +106,11 @@ window.createDeskSnow=({desktop,panel,win,clock})=>{
  function seedCrystal(p,start){
    p.x=p.ox=rand(9,W-9);p.y=p.oy=start?rand(5,Math.max(6,H-15)):rand(-150,-30);
    p.p=p.op=rand(0,6.283);p.spin=rand(-.56,.56);p.v=rand(31,58);p.d=rand(-12,15);p.phase=rand(0,6.283);
-   p.s=rand(mobile.matches?13.6:16.0,mobile.matches?19.4:24.0);
+   p.s=rand(mobile.matches?11.8:14.0,mobile.matches?20.5:24.0);
    p.el.style.width=p.s.toFixed(1)+'px';p.el.style.opacity=rand(.67,.95).toFixed(2);
  }
  function fitCrystals(){
-   const n=mobile.matches?6:(W>1000?13:10);
+   const n=(mobile.matches?[3,4,5,6]:(W>1000?[6,9,12,15]:[5,7,10,12]))[intensity];
    if(crystalCount!==n){
      for(let i=0;i<crystals.length;i++){
        crystals[i].el.hidden=i>=n;
@@ -136,6 +135,7 @@ window.createDeskSnow=({desktop,panel,win,clock})=>{
  function paintCrystals(a,t){
    const rx=originX+X+motion(t),ry=originY+Y;
    for(let i=0;i<crystalCount;i++){
+     if(dragging&&intensity===3&&(i+frames)%2)continue;
      const p=crystals[i],x=mix(p.ox,p.x,a),y=mix(p.oy,p.y,a);
      p.el.style.transform='translate3d('+(x-p.s*.5).toFixed(2)+'px,'+(y-p.s*.5).toFixed(2)+'px,0) rotate('+mix(p.op,p.p,a).toFixed(3)+'rad)';
    }
@@ -145,8 +145,19 @@ window.createDeskSnow=({desktop,panel,win,clock})=>{
  function recycle(p,first=false){
    const k=Math.random(),z=p.z=k<.16?0:k<.59?1:k<.94?2:3;
    p.x=p.ox=rand(0,W); p.y=p.oy=first?rand(0,H):rand(-74,-5);
-   p.s=z===0?rand(1.16,1.83):z===1?rand(1.58,2.46):z===2?rand(2.11,3.25):rand(2.8,4.65);
+   p.s=z===0?rand(1.34,2.04):z===1?rand(1.7,3.35):z===2?rand(2.76,4.65):rand(4.1,7.65);
    p.dx=rand(-12,18);p.v=density(z);p.a=rand(0,6.28);p.rate=rand(.53,1.12);
+ }
+ function fitBudget(){
+   if(!W||!H)return;
+   const n=clamp(Math.round(W*H/(mobile.matches?5800:8150)),mobile.matches?43:63,mobile.matches?76:155);
+   const target=Math.min(mobile.matches?125:ambient.length,Math.round(n*intensitys[intensity]*(level===0?1:level===1?.85:.69)));
+   if(target>count)for(let i=count;i<target;i++)recycle(ambient[i],true);
+   count=target;fitCrystals();
+ }
+ function setIntensity(next){
+   intensity=clamp(Number(next)|0,0,3);fitBudget();
+   if(!active)report(performance.now(),0,0);
  }
  function sizeLayers(){
    if(!W||!H)return;
@@ -155,10 +166,7 @@ window.createDeskSnow=({desktop,panel,win,clock})=>{
    const cw=Math.max(1,Math.round(W*ratio)),ch=Math.max(1,Math.round(H*ratio));
    if(scene.width!==cw||scene.height!==ch){scene.width=cw;scene.height=ch;rebuilds++}
    ctx.setTransform(cw/W,0,0,ch/H,0,0);ctx.imageSmoothingEnabled=true;
-   const n=clamp(Math.round(W*H/(mobile.matches?7000:8450)),mobile.matches?42:60,mobile.matches?72:154);
-   const target=Math.round(n*(level===0?1:level===1?.83:.68));
-   if(target>count)for(let i=count;i<target;i++)recycle(ambient[i],true);
-   count=target;fitCrystals();
+   fitBudget();
    edgeR=Math.min(devicePixelRatio||1,2);
    shelf.width=Math.max(1,Math.ceil(W*edgeR));shelf.height=Math.ceil(17*edgeR);
    floorCtx.setTransform(edgeR,0,0,edgeR,0,0);
@@ -178,7 +186,7 @@ window.createDeskSnow=({desktop,panel,win,clock})=>{
    if(!hasWindow)return;
    const old=width;
    const box=panel.getBoundingClientRect();
-   originX=box.left-rect.left-X;originY=box.top-rect.top-Y;
+   originX=box.left-rect.left-shownX;originY=box.top-rect.top-shownY;
    width=box.width; height=box.height;
    if(width!==old||!shades){
      capR=Math.min(devicePixelRatio||1,2.5);
@@ -227,78 +235,144 @@ window.createDeskSnow=({desktop,panel,win,clock})=>{
  function land(x,v){
    if(x<0||x>=W)return;
    const i=Math.min(F-1,Math.round(x/W*(F-1)));
-   floor[i]=Math.min(12,floor[i]+v*.54);
-   if(i)floor[i-1]=Math.min(12,floor[i-1]+v*.26);
-   if(i+1<F)floor[i+1]=Math.min(12,floor[i+1]+v*.20);
+   floor[i]=Math.min(15,floor[i]+v*.69);
+   if(i)floor[i-1]=Math.min(15,floor[i-1]+v*.29);
+   if(i+1<F)floor[i+1]=Math.min(15,floor[i+1]+v*.22);
    floorDirty=true;
  }
  function spawn(x,y,sz,vx,vy,kind,vol=0,side=0,lip=0){
    if(nl>=limit)return false;
    const f=loose[nl++];
-   f.x=f.ox=x;f.y=f.oy=y;f.s=sz;f.vx=vx;f.vy=vy;f.kind=kind;f.age=0;f.broke=false;
+   f.x=f.ox=x;f.y=f.oy=y;f.s=sz;f.vx=vx;f.vy=vy;f.kind=kind;f.age=0;f.noDeposit=false;f.broke=false;
    f.tex=kind===1?(4+(Math.random()*8|0)):kind===2?12:13;
-   f.g=kind===2?rand(92,155):kind===1?rand(285,455):rand(192,343);
+   f.g=kind===2?rand(92,155):kind===1?rand(190,323):rand(151,294);
    f.end=kind===2?rand(.35,.72):rand(1.3,2.72);f.volume=vol;f.lip=lip;f.side=side;
    return true;
  }
  function emitLip(positive,mass){
    const side=positive?1:-1,inset=clamp(width*.033,12,23),local=positive?width-inset:inset;
    const y=wy+lipAt(foot,local/width)-lipAt(m,local/width);
-   if(spawn(wx+local,y,clamp(3.9+mass*.54,4.0,8.9),side*rand(29,48),rand(6,17),1,mass*.90,side,rand(.21,.36))){
+   if(spawn(wx+local,y,clamp(3.9+mass*.34,4.0,6.6),side*rand(29,48),rand(6,17),1,mass*.90,side,rand(.21,.36))){
      const p=loose[nl-1];p.local=local;p.hasDetached=false;p.slideId=slides+1;
      p.startY=y-wy;p.g=rand(250,410);
      slideStarted=sim;traceX=p.x;traceY=p.y;traceV=0;tracks=true;
    }
  }
  function enqueueBrush(e){
-   if(!active||e.buttons||e.pointerType!=='mouse'||!hasWindow){pt=-1000;return;}
+   if(!active||e.buttons||e.pointerType!=='mouse'){pt=-1000;return;}
    const x=e.pageX-pageX,y=e.pageY-pageY,t=e.timeStamp,last=pt;
-   if(last>=0 && t-last<182 && (x-px)*(x-px)+(y-py)*(y-py)>4.41){
+   if(last>=0 && t-last<182 && (x-px)*(x-px)+(y-py)*(y-py)>3.24){
      const min=Math.min(y,py),max=Math.max(y,py),left=Math.min(x,px),right=Math.max(x,px);
-     if(min<=wy+5&&max>=wy-37&&right>=wx-14&&left<=wx+width+14){
+     const capHit=hasWindow&&min<=wy+4.6&&max>=wy-49&&right>=wx-23&&left<=wx+width+23;
+     const barHit=min<=H+7&&max>=H-22&&right>=0&&left<=W;
+     if(capHit||barHit){
        const k=qEnd*4;brushInput[k]=px;brushInput[k+1]=py;brushInput[k+2]=x;brushInput[k+3]=y;
        qEnd=(qEnd+1)%24;if(qEnd===qStart)qStart=(qStart+1)%24;
      }
    }
    px=x;py=y;pt=t;
  }
- desktop.addEventListener('pointermove',enqueueBrush,{passive:true});
- desktop.addEventListener('pointerleave',()=>{pt=-1000},{passive:true});
- desktop.addEventListener('pointerdown',()=>{pt=-1000;qStart=qEnd},{passive:true});
+ host.addEventListener('pointermove',enqueueBrush,{passive:true});
+ host.addEventListener('pointerleave',()=>{pt=-1000},{passive:true});
+ host.addEventListener('pointerdown',()=>{pt=-1000;qStart=qEnd},{passive:true});
+ function brushStamp(arr,left,w,base,radius,force,x0,y0,dx,dy,len2,windowed){
+   const n=arr.length-1,x1=x0+dx;
+   const lo=clamp(Math.floor((Math.min(x0,x1)-left-radius)/w*n),0,n);
+   const hi=clamp(Math.ceil((Math.max(x0,x1)-left+radius)/w*n),0,n);
+   let count=0;
+   for(let i=lo;i<=hi;i++){
+     const x=left+w*i/n;
+     const edge=base+(windowed?foot[i]:0);
+     const depth=windowed?m[i]:floor[i];
+     const t=clamp((x-x0)/dx,0,1);
+     const nearY=Math.abs(dx)>1.4?y0+t*dy:clamp(edge-depth*.50,Math.min(y0,y0+dy),Math.max(y0,y0+dy));
+     // The whole depth of the cap is a hit target, not just the middle of its contour.
+     const under=windowed?4.8:7.0,above=windowed?8.0:7.4;
+     if(nearY<edge-depth-above||nearY>edge+under)continue;
+     const proj=clamp(((x-x0)*dx+(nearY-y0)*dy)/len2,0,1);
+     const sx=x0+proj*dx, dist=Math.abs(x-sx);
+     if(dist<radius){
+       const v=force*(1-dist/radius);
+       arr[i]=Math.max(arr[i],v);
+       count++;
+     }
+   }
+   return count;
+ }
  function sweepStep(){
-   if(qStart===qEnd||!observed||!hasWindow)return;
-   brushFrame.fill(0);let frames=0,fx=0,fy=0,dir=1;
+   if(qStart===qEnd||!observed)return;
+   brushFrame.fill(0);glassFrame.fill(0);let frames=0,fx=0,dir=1,glassVX=0;
    while(qStart!==qEnd&&frames++<6){
      const k=qStart*4,x0=brushInput[k],y0=brushInput[k+1],x1=brushInput[k+2],y1=brushInput[k+3];
      qStart=(qStart+1)%24;const dx=x1-x0,dy=y1-y0,length2=dx*dx+dy*dy;
-     if(length2<=4.4)continue;
-     const speed=Math.sqrt(length2), radius=mobile.matches?10:12,force=clamp(.31+speed*.006,.31,.73);
-     const lo=clamp(Math.floor((Math.min(x0,x1)-wx-radius)/width*(N-1)),0,N-1);
-     const hi=clamp(Math.ceil((Math.max(x0,x1)-wx+radius)/width*(N-1)),0,N-1);
-     for(let i=lo;i<=hi;i++){
-       const x=wx+width*i/(N-1),y=wy+foot[i]-m[i]*.65-1.5;
-       const p=clamp(((x-x0)*dx+(y-y0)*dy)/length2,0,1),qx=x-x0-p*dx,qy=y-y0-p*dy;
-       const dyOutside=(y0+p*dy)-(wy+foot[i]);
-       if(dyOutside>3.3)continue; // Titlebar/system buttons keep their original behavior.
-       const r=Math.sqrt(qx*qx+qy*qy*1.6);
-       if(r<radius){brushFrame[i]=Math.max(brushFrame[i],force*(1-r/radius));fx+=dx;fy+=dy;dir=Math.sign(dx)||dir}
+     if(length2<=3.2)continue;
+     const speed=Math.sqrt(length2), force=clamp(.70+speed*.007,.70,.97);
+     if(hasWindow&&width>1&&Math.min(y0,y1)<=wy+12&&Math.max(y0,y1)>=wy-53){
+       if(brushStamp(brushFrame,wx,width,wy,19,force,x0,y0,dx,dy,length2,true)){fx+=dx;dir=Math.sign(dx)||dir;}
+     }
+     if(W>1&&Math.min(y0,y1)<=H+7&&Math.max(y0,y1)>=H-23){
+       if(brushStamp(glassFrame,0,W,H,24,.94,x0,y0,dx,dy,length2,false))glassVX+=dx;
      }
    }
-   let affected=0,amount=0,sum=0;
-   for(let i=0;i<N;i++)if(brushFrame[i]>.015){
-     const h=m[i],removed=(h-.32)*brushFrame[i];if(removed<=.011)continue;
+   let affected=0,amount=0,sum=0,weight=0,weighted=0;
+   for(let i=0;i<N;i++)if(brushFrame[i]>.013){
+     const h=m[i],removed=(h-.24)*brushFrame[i];if(removed<=.011)continue;
      m[i]-=removed;amount+=removed;sum+=i*removed;affected++;
    }
-   if(amount>.07){
+   for(let i=0;i<F;i++)if(glassFrame[i]>.013){
+     const h=floor[i],removed=(h-.11)*glassFrame[i];if(removed<=.011)continue;
+     floor[i]-=removed;weight+=removed;weighted+=i*removed;
+   }
+   if(amount>.055){
      swept++;cursorMass+=amount;capDirty=true;lastSweep=sim;
-     const i=sum/amount,vx=clamp(Math.abs(fx)*.63+24,27,133)*dir,x=wx+width*i/(N-1),y=wy+lipAt(foot,i/(N-1))-lipAt(m,i/(N-1))-6;
-     if(nl<limit-9){
-       const n=clamp(1+(affected/4|0),1,3);
-       for(let j=0;j<n;j++){spawn(x+rand(-8,8),y+rand(-2,2),rand(1.5,3.9),vx+rand(-27,27),rand(-61,-25),0,amount*.22/n);cursorShots++}
-       if(amount>2.7)spawn(x,y,rand(10,17),vx*.72,rand(-23,-8),2);
-       if(amount>6.9)spawn(x,y,rand(3.1,5.5),vx*.77,rand(-64,-25),1,amount*.76);
+     const i=sum/amount,vx=clamp(Math.abs(fx)*.72+26,28,142)*dir,x=wx+width*i/(N-1),y=wy+lipAt(foot,i/(N-1))-lipAt(m,i/(N-1))-6;
+     if(nl<limit-10){
+       const n=clamp(2+(affected/3|0),2,5);
+       for(let j=0;j<n;j++){spawn(x+rand(-13,13),y+rand(-4,3),rand(1.5,5.5),vx+rand(-29,29),rand(-87,-28),j%3===1?1:0,amount*.78/n);cursorShots++}
      }
    }
+   if(weight>.045){
+     floorSwept++;cursorFloorMass+=weight;floorDirty=true;lastFloorSweep=sim;
+     if(nl<limit-6){
+       const x=W*weighted/weight/(F-1), n=clamp(2+(weight/3|0),2,5);
+       for(let j=0;j<n;j++)if(spawn(x+rand(-11,11),H-rand(2,7),rand(1.2,4.6),Math.sign(glassVX)*rand(23,76)+rand(-22,22),rand(-85,-37),j%3===1?1:0))loose[nl-1].noDeposit=true;
+     }
+   }
+ }
+ function drag(vx,vy){
+   if(!active)return;
+   vxDrag=vx;vyDrag=vy;dragFresh=performance.now();if(!dragging){dragging=true;panel.dataset.dragging='true'}
+ }
+ function endDrag(){if(dragging)delete panel.dataset.dragging;dragging=false;slidingDrag=false;vxDrag=vyDrag=0}
+ function dragStep(dt){
+   if(!dragging||performance.now()-dragFresh>92){slidingDrag=false;return;}
+   const speed=Math.hypot(vxDrag,vyDrag);
+   // Hysteresis avoids drop bursts from normal pointer sampling and around the threshold.
+   if(!slidingDrag&&speed>=420)slidingDrag=true;
+   if(slidingDrag&&speed<250)slidingDrag=false;
+   if(!slidingDrag)return;
+   dragClock-=dt;
+   if(dragClock>0||nl>limit-12)return;
+   dragClock=clamp(.072-(speed-420)*.000033,.031,.073);
+   const power=clamp((speed-264)/900,.12,1);
+   const side=Math.sign(vxDrag)||1;
+   // Shed a few local pockets per tick. Keep the rest on the surface.
+   const clips=speed>800?5:3;
+   let removed=0;
+   for(let n=0;n<clips;n++){
+     const i=clamp(Math.round(rand(2,N-3)-side*rand(0,7)),2,N-3);
+     let chunk=0;const depth=m[i];
+     for(let j=i-2;j<=i+2;j++){
+       const off=Math.abs(j-i),h=m[j], vol=Math.max(0,h-.7)*(1-off*.25)*(.08+.25*power);
+       m[j]-=vol;chunk+=vol;
+     }
+     if(chunk<.20)continue;removed+=chunk;
+     const x=wx+width*i/(N-1),y=wy+foot[i]-depth*.81;
+     const vx=clamp(-vxDrag*.095,-130,130),vy=clamp(-vyDrag*.052,-56,35);
+     const count=chunk>3.4?2:1;
+     for(let j=0;j<count;j++)spawn(x+rand(-8,8),y+rand(-5,3),rand(1.9,6.0),vx+rand(-38,38),vy+rand(-90,-44),j===0?1:0,chunk/count);
+   }
+   if(removed>.08){dragMass+=removed;dragBursts++;capDirty=true;lastSweep=sim;}
  }
  function relax(dt){
    let changed=false;
@@ -355,10 +429,10 @@ window.createDeskSnow=({desktop,panel,win,clock})=>{
      if((i+g.seed)%4===0 && take>.23){
        const px=wx+u*width,py=wy+foot[i]-h*.78,d=g.dir;
        const lateral=d*rand(14,51)+rand(-39,36);
-       spawn(px,py,clamp(2.7+take*.67,2.7,8.6),lateral,rand(-107,-43),1,take*.65);
+       spawn(px,py,clamp(2.5+take*.49,2.5,6.5),lateral,rand(-107,-43),1,take*.65);
        if((i+g.seed)%8===0){
          spawn(px+rand(-8,8),py-2,rand(1.35,3.75),lateral+rand(-40,40),rand(-112,-28),0,take*.12);
-         if((i+g.seed)%16===0)spawn(px,py,rand(12,24),lateral*.64,rand(-27,9),2);
+         if((i+g.seed)%16===0)spawn(px+rand(-7,7),py-2,rand(2.1,4.8),lateral*.64,rand(-66,-33),0,take*.10);
        }
      }
    }
@@ -377,7 +451,7 @@ window.createDeskSnow=({desktop,panel,win,clock})=>{
    sim+=dt;gust-=dt;
    if(gust<=0){windTo=rand(-27,36);gust=rand(2.2,5.2)}
    wind+=(windTo-wind)*dt*.53;
-   if(hasWindow){sweepStep();shakeStep(dt)}
+   sweepStep();if(hasWindow){shakeStep(dt);dragStep(dt)}
    for(let i=0;i<count;i++){
      const f=ambient[i],z=f.z;
      f.ox=f.x;f.oy=f.y;
@@ -395,7 +469,7 @@ window.createDeskSnow=({desktop,panel,win,clock})=>{
          }
        }
      }
-     if(f.y>=H){land(f.x,.47);recycle(f);}
+     if(f.y>=H){land(f.x,.71+f.s*.065);recycle(f);}
      else if(f.x<-11)f.x=f.ox=W+9;else if(f.x>W+11)f.x=f.ox=-9;
    }
    stepCrystals(dt);oldX=wx;oldY=wy;
@@ -425,7 +499,7 @@ window.createDeskSnow=({desktop,panel,win,clock})=>{
        }
      }
      if(f.y>=H+f.s*.22||f.age>f.end||f.x<-32||f.x>W+32){
-       if(f.y>=H&&f.kind!==2)land(f.x,f.volume*.48+.14);
+       if(f.y>=H&&f.kind!==2&&!f.noDeposit)land(f.x,f.volume*.48+.14);
        const end=loose[--nl];loose[nl]=f;loose[i]=end;
      }
    }
@@ -472,7 +546,7 @@ window.createDeskSnow=({desktop,panel,win,clock})=>{
    }
  }
  function paintFloor(t,force=false){
-   if(!floorShade||(!force&&(!floorDirty||t-lastFloor<92)))return;
+   if(!floorShade||(!force&&(!floorDirty||t-lastFloor<(sim-lastFloorSweep<.25?17:90))))return;
    floorDirty=false;lastFloor=t;floorCtx.clearRect(0,0,W,17);
    floorCtx.beginPath();floorCtx.moveTo(0,17-floor[0]);const step=W/(F-1);
    for(let i=1;i<F;i++)floorCtx.quadraticCurveTo((i-1)*step,17-floor[i-1],(i-.5)*step,17-(floor[i-1]+floor[i])*.5);
@@ -512,9 +586,13 @@ window.createDeskSnow=({desktop,panel,win,clock})=>{
    if(!probe)return;
    probe({t,work,dt,active,frames,hits,slides,slideMass,manualMass,sim,lastSlide,slideSide,
       slideStarted,detaches,traceX,traceY,traceV,tracks,swept,cursorMass,cursorShots,crystalCount,crystalHits,
-      loose:nl,particles:count,rebuilds,level,scale:ratio,
+      loose:nl,particles:count,rebuilds,level,scale:ratio,intensity,floor:[...floor],floorSwept,cursorFloorMass,dragMass,dragBursts,dragging,slidingDrag,
       cap:[...m],peak:Math.max(...m),window:hasWindow?{x:wx,y:wy,w:width,h:height}:null,
       surface:[scene.width,scene.height], onShake:shakeIssued>0&&t-shakeIssued<600, shakes:stage});
+ }
+ function commitPan(){
+   if(shownX===X&&shownY===Y)return;
+   shownX=X;shownY=Y;panel.style.transform=translate(X,Y);
  }
  function tick(t){
    id=0;if(!active)return;
@@ -523,7 +601,7 @@ window.createDeskSnow=({desktop,panel,win,clock})=>{
      const start=performance.now(),dt=t-last;last=t;
      if(t-next>24)next=t+BEAT;else next+=BEAT;
      lag+=Math.min(.054,Math.max(.0005,dt*.001));
-     const shakeX=motion(t);
+     commitPan();const shakeX=motion(t);
      if(shakeX!==settling){win.style.transform=shakeX?'translateX('+shakeX.toFixed(2)+'px)':'';settling=shakeX}
      wx=originX+X+shakeX;wy=originY+Y;
      while(lag>=STEP){step(STEP);lag-=STEP;}
@@ -531,7 +609,7 @@ window.createDeskSnow=({desktop,panel,win,clock})=>{
      if(t>clockAt){clockAt=t+30000;clock()}
      const work=performance.now()-start;
      mean=mean*.968+work*.032;jank=jank*.97+(dt>24?1:0)*.03;
-     if(t-shakeIssued>3100&&!gesture&&nl<5 && drawCounter%96===0){
+     if(t-shakeIssued>3100&&!gesture&&!slidingDrag&&nl<5 && drawCounter%96===0){
        busy=(mean>6.7 || jank>.25)?busy+1:0;
        good=(mean<3.5 && jank<.09)?good+1:0;
        if(busy>=2&&level<2){busy=0;good=0;level++;sizeLayers()}
@@ -547,7 +625,7 @@ window.createDeskSnow=({desktop,panel,win,clock})=>{
    active=on;host.dataset.snow=on?'live':'still';if(flakesLayer)flakesLayer.hidden=!on;
    if(on){last=0;next=0;lag=0;id=requestAnimationFrame(tick);clock()}
    else{
-     if(id)cancelAnimationFrame(id);id=0;nl=0;gesture=null;shakeStarted=-1;settling=0;pt=-1000;qStart=qEnd;
+     endDrag();commitPan();if(id)cancelAnimationFrame(id);id=0;nl=0;gesture=null;shakeStarted=-1;settling=0;pt=-1000;qStart=qEnd;
      win.style.transform='';if(observed&&!document.hidden){paintFloor(0,true);paintCap(0,true);paintStill()}
      report(performance.now(),0,0);
    }
@@ -573,6 +651,6 @@ window.createDeskSnow=({desktop,panel,win,clock})=>{
  new ResizeObserver(geometry).observe(panel);
  document.addEventListener('visibilitychange',sync);reduced.addEventListener('change',sync);
  mobile.addEventListener('change',()=>{sizeLayers();geometry()});
- return {shed,move(x,y){X=x;Y=y;if(!active){wx=originX+X;wy=originY+Y}},geometry,setEnabled(value){enabled=value;sync()},
+ return {shed,move(x,y){X=x;Y=y;if(!dragging||!active)commitPan();if(!active){wx=originX+X;wy=originY+Y}},geometry,setIntensity,drag,endDrag,setEnabled(value){enabled=value;sync()},
     stopShake(){shakeStarted=-1;if(settling){settling=0;win.style.transform=''}}};
 };
