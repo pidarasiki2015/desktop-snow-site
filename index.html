@@ -4,8 +4,8 @@
  <meta charset="utf-8">
  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
  <meta name="theme-color" content="#1d3148">
- <script src="theme.js?v=8c5b3d8946"></script>
- <link rel="stylesheet" href="theme.css?v=72415ff185">
+ <script src="theme.js?v=personalization"></script>
+ <link rel="stylesheet" href="theme.css?v=personalization">
  <meta name="description" data-i18n-content="hero.lead" content="Snow piles up on your windows and taskbar. Give a window a shake to send it flying.">
  <title>Desktop Snow | Snow on your Windows desktop</title>
  <link rel="canonical" href="https://pidarasiki2015.github.io/desktop-snow-site/">
@@ -24,10 +24,10 @@
  <link rel="icon" href="favicon.ico">
  <link rel="stylesheet" href="style.css?v=04">
  <link rel="stylesheet" href="windows.css?v=11-faq-motion">
- <script defer src="i18n.js?v=11-local-gallery"></script>
+ <script defer src="i18n.js?v=11-personalization"></script>
  <script defer src="app.js?v=04"></script>
  <script defer src="snow.js?v=11-sweep-kick"></script>
- <script defer src="desk.js?v=11-local-gallery"></script>
+ <script defer src="desk.js?v=11-personalization"></script>
 </head>
 <body>
 <svg class="defs" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
@@ -38,6 +38,7 @@
  <symbol id="out" viewBox="0 0 24 24"><path d="M5 19 19 5M6 5h13v13"/></symbol>
  <symbol id="question" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.5"/><path d="M9 9a3 3 0 1 1 4.1 2.8c-.9.4-1.1.9-1.1 2.2m0 3h.01"/></symbol>
  <symbol id="plus" viewBox="0 0 24 24"><path d="M4 12h16m-8-8v16"/></symbol>
+ <symbol id="gear" viewBox="0 0 24 24"><path d="M9.5 3h5l.8 2.7 2 .9 2.6-1 2.5 4.3-2 2.1v2l1.9 2-2.5 4.3-2.6-1-2 .9-.8 2.8h-5l-.8-2.7-2-.9-2.6 1-2.5-4.3 2-2.1v-2l-1.9-2L4.1 5.6l2.6 1 2-.9z" transform="translate(0 -1)"/><circle cx="12" cy="12" r="3.2"/></symbol>
  <symbol id="exit" viewBox="0 0 24 24"><path d="M5 5l14 14M19 5 5 19"/></symbol>
  <symbol id="zoom" viewBox="0 0 24 24"><circle cx="10" cy="10" r="6.5"/><path d="m15 15 6 6M7 10h6m-3-3v6"/></symbol>
 
@@ -52,12 +53,6 @@
 <main>
  <section class="scene" id="demo" data-recording-src="media/desktop-snow-a-little-snow-v4.mp4" data-recording-poster="media/desktop-snow-a-little-snow-v4-poster.webp" data-phase="0" aria-labelledby="product">
   <div class="desktop" id="desktop">
-   <div id="site-appearance" role="radiogroup" aria-label="Theme" hidden>
-    <span id="site-appearance-label" aria-hidden="true">Theme</span>
-    <button type="button" role="radio" data-theme-mode="system" aria-checked="true" aria-label="Use system theme" title="Use system theme"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8m-4-4v4"/></svg></button>
-    <button type="button" role="radio" data-theme-mode="light" aria-checked="false" aria-label="Light theme" title="Light theme" tabindex="-1"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg></button>
-    <button type="button" role="radio" data-theme-mode="dark" aria-checked="false" aria-label="Dark theme" title="Dark theme" tabindex="-1"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M20.8 14.1a8.9 8.9 0 0 1-10.9-11 9 9 0 1 0 10.9 11Z"/></svg></button>
-   </div>
    <img class="wallpaper" src="assets/evening.webp" width="1672" height="941" fetchpriority="high" alt="">
    <div class="float" id="float">
     <article class="window" id="window">
@@ -107,6 +102,7 @@
     <button type="button" class="tray-search" id="search" aria-controls="start-menu" aria-expanded="false" data-i18n-aria-label="tray.search" hidden><svg class="i" aria-hidden="true"><use href="#seek"/></svg><span data-i18n="tray.search">Search</span></button>
     <a href="#features" class="tray-btn more" data-i18n-title="nav.features" data-i18n-aria-label="nav.features" aria-label="Features"><svg class="i" aria-hidden="true"><use href="#explorer"/></svg></a>
     <button class="tray-btn task" type="button" id="task" aria-controls="window" aria-expanded="true" hidden data-i18n-title="demo.taskMin" data-i18n-aria-label="demo.taskMin"><svg class="i" aria-hidden="true"><use href="#flake"/></svg></button>
+    <button type="button" class="tray-btn" id="task-personalization" aria-haspopup="dialog" aria-controls="personalization" aria-label="Personalization" data-i18n-title="theme.personalize" data-i18n-aria-label="theme.personalize" hidden><svg class="i" aria-hidden="true"><use href="#gear"/></svg></button>
    </div>
    <div class="tray">
     <details id="snow-tray" hidden>
@@ -138,6 +134,7 @@
     <p id="menu-label" data-i18n="tray.shortcuts">Shortcuts</p>
     <ul>
       <li><button type="button" id="menu-open"><svg class="i" aria-hidden="true"><use href="#flake"/></svg>Desktop Snow</button></li>
+      <li><button type="button" id="menu-personalization" aria-haspopup="dialog" aria-controls="personalization"><svg class="i" aria-hidden="true"><use href="#gear"/></svg><span data-i18n="theme.personalize">Personalization</span></button></li>
       <li><a href="#features"><svg class="i" aria-hidden="true"><use href="#explorer"/></svg><span data-i18n="nav.features">Features</span></a></li>
       <li><a href="#faq"><svg class="i" aria-hidden="true"><use href="#question"/></svg><span data-i18n="nav.faq">Questions</span></a></li>
       <li><a href="https://github.com/pusdy40k1337/desktop-snow"><svg class="i" aria-hidden="true"><use href="#out"/></svg>GitHub</a></li>
@@ -198,6 +195,21 @@
  <a href="https://github.com/pusdy40k1337/desktop-snow/releases" data-release-index data-i18n="downloads.index">GitHub Releases</a>
  <small>WindowDesk 11</small>
 </footer>
+<dialog id="personalization" aria-labelledby="personalization-title">
+ <div class="personal-caption">
+  <span class="personal-shell"><svg class="i" aria-hidden="true"><use href="#gear"/></svg><span data-i18n="theme.settings">Settings</span></span>
+  <button id="personalization-close" type="button" aria-label="Close" data-i18n-aria-label="demo.close"><svg class="i" aria-hidden="true"><use href="#exit"/></svg></button>
+ </div>
+ <div class="personal-body">
+  <h2 id="personalization-title" data-i18n="theme.personalize">Personalization</h2>
+  <fieldset class="personal-options">
+   <legend data-i18n="theme.mode">Choose your mode</legend>
+   <label><svg class="i" aria-hidden="true" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8m-4-4v4"/></svg><span data-i18n="theme.system">System</span><input type="radio" name="appearance" value="system" checked></label>
+   <label><svg class="i" aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg><span data-i18n="theme.light">Light</span><input type="radio" name="appearance" value="light"></label>
+   <label><svg class="i" aria-hidden="true" viewBox="0 0 24 24"><path d="M20.8 14.1a8.9 8.9 0 0 1-10.9-11 9 9 0 1 0 10.9 11Z"/></svg><span data-i18n="theme.dark">Dark</span><input type="radio" name="appearance" value="dark"></label>
+  </fieldset>
+ </div>
+</dialog>
 <dialog id="viewer" aria-labelledby="viewer-name"><div class="head"><span id="viewer-name"></span><button type="button" id="dismiss" data-i18n-aria-label="demo.close"><svg class="i" aria-hidden="true"><use href="#exit"/></svg></button></div><div class="media"></div></dialog>
 </body>
 </html>

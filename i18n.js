@@ -5,6 +5,12 @@ const DesktopSnowI18n = (() => {
   const languages = ['en', 'ua', 'ru'];
   const locales = { en: 'en', ua: 'uk', ru: 'ru' };
   const copy = {
+    "theme.settings": ["Settings", "Налаштування", "Параметры"],
+    "theme.personalize": ["Personalization", "Персоналізація", "Персонализация"],
+    "theme.mode": ["Choose your mode", "Виберіть режим", "Выберите режим"],
+    "theme.system": ["System", "Як у системі", "Как в системе"],
+    "theme.light": ["Light", "Світлий", "Светлый"],
+    "theme.dark": ["Dark", "Темний", "Тёмный"],
     "tray.intensity": ["Snow intensity","Інтенсивність снігу","Интенсивность снега"],
     "tray.light": ["Light","Легкий","Слабый"],
     "tray.normal": ["Normal","Звичайний","Обычный"],

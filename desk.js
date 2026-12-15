@@ -194,6 +194,11 @@
  start.addEventListener('click',()=>showMenu(start));search.addEventListener('click',()=>showMenu(search));
  query.addEventListener('input',menuFilter);
  $('#menu-open').addEventListener('click',()=>{closeMenu();toggle(true)});
+ $('#menu-personalization').addEventListener('click',()=>{
+   const opener=returnFocus;
+   closeMenu();
+   document.dispatchEvent(new CustomEvent('desktop-snow:personalize',{detail:opener}));
+ });
  menu.querySelectorAll('a').forEach(link=>link.addEventListener('click',()=>closeMenu()));
  document.addEventListener('pointerdown',e=>{
    if(menuOpen&&!e.target.closest('#start-menu,#start,#search'))closeMenu();

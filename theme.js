@@ -1,81 +1,53 @@
-/* Independent appearance control. Runs in the head before the first paint. */
+/* Choose the initial palette before first paint, then bind native settings controls. */
 (() => {
   'use strict';
-  const root = document.documentElement;
-  const system = matchMedia('(prefers-color-scheme: dark)');
-  const key = 'desktop_snow_theme';
-  const modes = ['system', 'light', 'dark'];
-  const labels = {
-    en: ['Theme', 'Use system theme', 'Light theme', 'Dark theme'],
-    ru: ['Тема', 'Как в системе', 'Светлая тема', 'Тёмная тема'],
-    uk: ['Тема', 'Як у системі', 'Світла тема', 'Темна тема']
-  };
-  const read = value => modes.includes(value) ? value : 'system';
-  let choice = 'system', buttons = [];
-  try { choice = read(localStorage.getItem(key)); } catch (_) {}
-  function apply() {
-    const dark = choice === 'dark' || (choice === 'system' && system.matches);
-    const tone = dark ? 'dark' : 'light';
-    root.dataset.theme = tone;
-    root.style.colorScheme = tone;
-    // Keep the blank canvas and browser chrome consistent before styles load.
-    root.style.backgroundColor = dark ? '#141e2a' : '#f8f9f7';
-    const meta = document.querySelector('meta[name=theme-color]');
-    if (meta) meta.content = dark ? '#101c2a' : '#1d3148';
-    buttons.forEach(button => {
-      const chosen = button.dataset.themeMode === choice;
-      button.setAttribute('aria-checked', String(chosen));
-      button.tabIndex = chosen ? 0 : -1;
-    });
-  }
-  function choose(mode) {
-    choice = read(mode);
-    try { localStorage.setItem(key, choice); } catch (_) {}
-    apply();
+  const root=document.documentElement, system=matchMedia('(prefers-color-scheme: dark)');
+  const key='desktop_snow_theme';
+  const mode=value=>['system','light','dark'].includes(value)?value:'system';
+  let choice='system', inputs=[];
+  try{choice=mode(localStorage.getItem(key))}catch(_){}
+  function apply(){
+    const dark=choice==='dark'||(choice==='system'&&system.matches);
+    const tone=dark?'dark':'light';
+    root.dataset.theme=tone;
+    root.style.colorScheme=tone;
+    root.style.backgroundColor=dark?'#1b1b1b':'#f8f9f7';
+    const meta=document.querySelector('meta[name=theme-color]');
+    if(meta)meta.content=dark?'#1f1f1f':'#1d3148';
+    inputs.forEach(input=>{input.checked=input.value===choice});
   }
   apply();
-  const systemChanged = () => { if (choice === 'system') apply(); };
-  if (system.addEventListener) system.addEventListener('change', systemChanged);
+  const systemChanged=()=>{if(choice==='system')apply()};
+  if(system.addEventListener)system.addEventListener('change',systemChanged);
   else system.addListener(systemChanged);
-  window.addEventListener('storage', event => {
-    if (event.key === key || event.key === null) {
-      choice = event.key === null ? 'system' : read(event.newValue);
-      apply();
-    }
+  window.addEventListener('storage',event=>{
+    if(event.key===key||event.key===null){choice=mode(event.newValue);apply()}
   });
-  function bind() {
-    const control = document.getElementById('site-appearance');
-    if (!control) return;
-    buttons = [...control.querySelectorAll('[data-theme-mode]')];
-    const title = document.getElementById('site-appearance-label');
-    function localize() {
-      const lang = root.lang.toLowerCase().split('-')[0];
-      const [heading, ...names] = labels[lang] || labels[lang === 'ua' ? 'uk' : 'en'];
-      control.setAttribute('aria-label', heading);
-      title.textContent = heading;
-      buttons.forEach((button, i) => {
-        button.setAttribute('aria-label', names[i]);
-        button.title = names[i];
-      });
+  function bind(){
+    const dialog=document.querySelector('#personalization'), task=document.querySelector('#task-personalization');
+    if(!dialog||!task||!dialog.showModal)return;
+    inputs=[...dialog.querySelectorAll('input[name=appearance]')];
+    inputs.forEach(input=>input.addEventListener('change',()=>{
+      if(!input.checked)return;
+      choice=mode(input.value);
+      try{localStorage.setItem(key,choice)}catch(_){}
+      apply();
+    }));
+    let opener=task, backdropDown=false;
+    function open(from){
+      if(dialog.open)return;
+      opener=from instanceof HTMLElement?from:task;
+      dialog.showModal();
+      (dialog.querySelector('input:checked')||dialog.querySelector('button')).focus({preventScroll:true});
     }
-    buttons.forEach((button, i) => {
-      button.addEventListener('click', () => choose(button.dataset.themeMode));
-      button.addEventListener('keydown', event => {
-        const direction = ['ArrowDown', 'ArrowRight'].includes(event.key) ? 1 :
-          ['ArrowUp', 'ArrowLeft'].includes(event.key) ? -1 : 0;
-        const next = event.key === 'Home' ? 0 : event.key === 'End' ? buttons.length - 1 :
-          direction ? (i + direction + buttons.length) % buttons.length : -1;
-        if (next < 0) return;
-        event.preventDefault();
-        choose(buttons[next].dataset.themeMode);
-        buttons[next].focus();
-      });
-    });
-    new MutationObserver(localize).observe(root, {attributes: true, attributeFilter: ['lang']});
-    localize();
-    apply();
-    control.hidden = false;
+    task.addEventListener('click',()=>open(task));
+    document.addEventListener('desktop-snow:personalize',event=>open(event.detail));
+    dialog.querySelector('#personalization-close').addEventListener('click',()=>dialog.close());
+    dialog.addEventListener('pointerdown',event=>{backdropDown=event.target===dialog});
+    dialog.addEventListener('click',event=>{if(backdropDown&&event.target===dialog)dialog.close();backdropDown=false});
+    dialog.addEventListener('close',()=>{backdropDown=false;(opener.isConnected?opener:task).focus({preventScroll:true})});
+    apply();task.hidden=false;
   }
-  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', bind, {once: true});
+  if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',bind,{once:true});
   else bind();
 })();
