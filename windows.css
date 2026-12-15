@@ -148,5 +148,6 @@
 #snow-intensity{grid-column:1/-1;display:block;margin:4px 0 0;width:100%;min-height:25px;touch-action:pan-y;accent-color:#176ba7;cursor:pointer}
 #snow-intensity:focus-visible{outline:2px solid #176ba7;outline-offset:1px;border-radius:4px}
 
-.float[data-dragging=true] .window{box-shadow:0 12px 28px #0a172b44,0 2px 7px #0d1b3028}
+.float{will-change:transform}
+.float[data-dragging=true] .window{box-shadow:0 10px 20px #0b18283d,0 2px 6px #0d1b3028}
 .float[data-dragging=true] .perch{filter:none}

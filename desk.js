@@ -1,4 +1,4 @@
-/* WindowDesk 06: window controls and hitless drag handoff. */
+/* WindowDesk 07: window controls and hitless drag handoff. */
 (() => {
  'use strict';
  const $ = q => document.querySelector(q);
@@ -77,16 +77,18 @@
  });
  grip.addEventListener('pointermove',e=>{
    const g=gesture;if(!g||e.pointerId!==g.id)return;
-   const dx=e.clientX-g.sx,dy=e.clientY-g.sy;
+   const batch=e.getCoalescedEvents?.();
+   const sample=batch?.length?batch[batch.length-1]:e;
+   const dx=sample.clientX-g.sx,dy=sample.clientY-g.sy;
    if(Math.hypot(dx,dy)>6)g.moved=true;
    if(g.moved&&!reduced.matches){
      const nx=clamp(g.ox+dx,g.xMin,g.xMax),ny=clamp(g.oy+dy,g.yMin,g.yMax);
-     const elapsed=e.timeStamp-g.pt,dt=clamp(elapsed,6,92),k=1-Math.exp(-dt/38);
+     const elapsed=sample.timeStamp-g.pt,dt=clamp(elapsed,6,92),k=1-Math.exp(-dt/38);
      const vx=1000*(nx-g.px)/dt,vy=1000*(ny-g.py)/dt;
      if(elapsed>120){g.vx=0;g.vy=0}
      g.vx+=k*(vx-g.vx);g.vy+=k*(vy-g.vy);
      snow.drag(g.vx,g.vy);position(nx,ny);
-     g.px=nx;g.py=ny;g.pt=e.timeStamp;
+     g.px=nx;g.py=ny;g.pt=sample.timeStamp;
    }
  });
  grip.addEventListener('pointerup',e=>{

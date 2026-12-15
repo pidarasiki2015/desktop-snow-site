@@ -1,9 +1,9 @@
-/* WindowDesk 06 · Canvas 2D. Classic Desktop Snow powder and rounded snow ledges. */
+/* WindowDesk 07 · Canvas 2D. Classic Desktop Snow powder and rounded snow ledges. */
 'use strict';
 window.createDeskSnow=({desktop,panel,win,clock})=>{
  const cap=document.getElementById('window-snow'),scene=document.getElementById('scene-snow');
  const ctx=scene.getContext('2d'),rim=cap.getContext('2d'),host=desktop.closest('.scene');
- const translate=(x,y)=>'translate('+x.toFixed(3)+'px,'+y.toFixed(3)+'px)';
+ const translate=(x,y)=>'translate3d('+x.toFixed(3)+'px,'+y.toFixed(3)+'px,0)';
  const noEffect={shed(){},move(x,y){panel.style.transform=translate(x,y)},geometry(){},setEnabled(){},stopShake(){},setIntensity(){},drag(){},endDrag(){}};
  if(!ctx||!rim)return noEffect;
  const reduced=matchMedia('(prefers-reduced-motion: reduce)'),mobile=matchMedia('(max-width:740px)');
@@ -15,9 +15,9 @@ window.createDeskSnow=({desktop,panel,win,clock})=>{
  const intensitys=[.58,1,1.49,1.92];
  let intensity=1, vxDrag=0,vyDrag=0,dragClock=0,dragFresh=-100,dragging=false,slidingDrag=false,dragMass=0,dragBursts=0;
  let floorSwept=0,cursorFloorMass=0,lastFloorSweep=-1000;
- const layers=[.31,.51,.72,.87],stride=40;
+ const layers=[.32,.50,.69,.82],stride=48;
  let W=0,H=0, ratio=1, capR=1,edgeR=1,shades,floorShade, count=0,level=0, contactBrush,granuleBrush;
- let X=0,Y=0,shownX=0,shownY=0,originX=0,originY=0,width=0,height=0,hasWindow=true,pageX=0,pageY=0;
+ let X=0,Y=0,shownX=0,shownY=0,panRaf=0,originX=0,originY=0,width=0,height=0,hasWindow=true,pageX=0,pageY=0;
  let oldX=0,oldY=0,wx=0,wy=0,lag=0,next=0,last=0,sim=0,id=0,reflow=0;
  let shakeStarted=-1,arm=0,shakeIssued=0,gesture=null,lastShed=-100;
  let settling=0,lastCap=-100,lastFloor=-100,capDirty=true, floorDirty=true;
@@ -41,24 +41,25 @@ window.createDeskSnow=({desktop,panel,win,clock})=>{
    h+=2.5*Math.exp(-Math.pow((u-.042)/.037,2))+3.1*Math.exp(-Math.pow((u-.947)/.045,2));
    m[i]=vis[i]=h;
  }
- const atlas=document.createElement('canvas');atlas.width=stride*14;atlas.height=stride;
+ const atlas=document.createElement('canvas');atlas.width=stride*18;atlas.height=stride;
  const a=atlas.getContext('2d');
- const ORIGIN=[20,60,100,140,180,220,260,300,340,380,420,460,500,540];
- function blob(cx,cy,r,oa){
-   const g=a.createRadialGradient(cx-r*.13,cy-r*.18,r*.07,cx,cy,r);
-   g.addColorStop(0,'rgba(255,255,255,'+oa+')');g.addColorStop(.44,'rgba(249,252,255,'+(oa*.91)+')');
-   g.addColorStop(.72,'rgba(236,245,254,'+(oa*.46)+')');g.addColorStop(1,'rgba(228,240,252,0)');
-   a.fillStyle=g;a.fillRect(cx-r,cy-r,r*2,r*2);
+ // Different single flakes, not an outlined stamp. The second asymmetric lobe is
+ // a gradient, not a glued sphere. All alpha is baked once for cheap rendering.
+ function blob(c,cx,cy,r,opacity,variant=0){
+   const seed=(variant*197+23)%43;
+   const g=c.createRadialGradient(cx+Math.sin(variant*9.1)*r*.18,cy-r*(.11+(seed%4)*.029),r*.032,cx,cy,r);
+   g.addColorStop(0,'rgba(255,255,255,'+opacity+')');
+   g.addColorStop(.27+(seed%3)*.05,'rgba(255,255,255,'+(opacity*.92)+')');
+   g.addColorStop(.58,'rgba(248,252,255,'+(opacity*(.44+(seed%5)*.045))+')');
+   g.addColorStop(.82,'rgba(235,245,253,'+(opacity*.13)+')');
+   g.addColorStop(1,'rgba(229,242,252,0)');
+   c.save();c.translate(cx,cy);c.rotate((seed-21)*.067);c.scale(.83+(seed%7)*.046,.66+(seed%13)*.045);c.translate(-cx,-cy);
+   c.fillStyle=g;c.fillRect(cx-r,cy-r,r*2,r*2);c.restore();
  }
- // Same principle as the app's antialiased flake bitmap: soft edge, small dense core.
- for(let i=0;i<4;i++){blob(ORIGIN[i],20,17,i===3?.95:.84)}
- // Airborne grains use independent soft bodies, not bonded disks.
- for(let i=4;i<12;i++){
-   const x=ORIGIN[i],rad=14+(i%4),ox=(i%3-1)*.85,oy=(i%2-.5)*1.1;
-   blob(x+ox,20+oy,rad,.96);
+ for(let i=0;i<18;i++){
+   const x=i*stride+24,y=24;
+   blob(a,x,y,17+(i%5),i===12?.45:i===13?.63:.95,i);
  }
- blob(ORIGIN[12],20,18,.46);blob(ORIGIN[13],20,16,.65);
-
  // Pre-rasterize native-size (up to 2.5x DPR on the local ledge) translucent snow grains.
  const grit=document.createElement('canvas');grit.width=304;grit.height=136;
  const gc=grit.getContext('2d');gc.scale(2,2);
@@ -69,45 +70,52 @@ window.createDeskSnow=({desktop,panel,win,clock})=>{
    gc.fillStyle=i%3===0?'rgba(115,147,173,.22)':i%4===0?'rgba(163,182,201,.20)':'rgba(255,255,255,.67)';
    gc.ellipse(x,y,r,r*(.56+.38*grainRand()),grainRand()*6.283,0,6.283);gc.fill();
  }
- function icon(type){
+ function nearFlake(type){
    const img=document.createElement('canvas');img.width=img.height=128;
-   const c=img.getContext('2d');c.translate(64,64);c.lineJoin='round';c.lineCap='round';
-   const add=path=>{
-     // Small neutral falloff: the branches remain legible on bright chrome without a blue rim.
-     c.strokeStyle='rgba(93,125,158,.30)';c.lineWidth=6.8;c.stroke(path);
-     c.strokeStyle='rgba(199,219,237,.52)';c.lineWidth=5;c.stroke(path);
-     c.strokeStyle='rgba(255,255,255,.95)';c.lineWidth=3.08;c.stroke(path);
-   };
-   const path=new Path2D(),point=(a,r)=>[Math.cos(a)*r,Math.sin(a)*r];
-   function link(ax,ay,bx,by){path.moveTo(ax,ay);path.lineTo(bx,by);}
-   for(let i=0;i<6;i++){
-     const a=i*Math.PI/3+type*.128, L=type===2?48:type===1?46:51;
-     const tip=point(a,L);link(0,0,...tip);
-     for(const sign of [-1,1]){
-       const fine=type===2?[.44,.69]:type===1?[.47,.74]:[.40,.67,.83];
-       for(let k=0;k<fine.length;k++){
-         const mid=point(a,L*fine[k]), branch=point(a+sign*(type===1?.70:.90),L*(k===0?.22:k===1?.265:.19));
-         link(...mid,mid[0]+branch[0],mid[1]+branch[1]);
-         if(type===0&&k===1){const twig=point(a+sign*.32,8.5);link(mid[0]+branch[0]*.58,mid[1]+branch[1]*.58,mid[0]+branch[0]*.58+twig[0],mid[1]+branch[1]*.58+twig[1]);}
-       }
-       if(type===1){const y=point(a,11),z=point(a+sign*.43,17.5),t=point(a,24);link(...y,...z);link(...z,...t);}
-       if(type===3){const z=point(a+sign*.27,L-7.5);link(...tip,...z);}
-     }
-     if(type===2){const k=point(a,12.6),z=point(a+Math.PI/3,12.6);link(...k,...z);}
+   const c=img.getContext('2d');
+   // The native reference is mostly irregular optical flecks. Keep just a few
+   // quiet crystal structures, without an outline, and softly illuminate them.
+   if(type<8){
+     const r=41+(type%4)*4;
+     blob(c,64,64,r,.96,type+6);
+     c.globalAlpha=.22;
+     blob(c,64+Math.sin(type*.77)*r*.24,64+Math.cos(type*3.3)*r*.18,r*.52,.67,type+14);
+     return img.toDataURL('image/png');
    }
-   add(path);return img.toDataURL('image/png');
+   c.translate(64,64);c.lineJoin='round';c.lineCap='round';
+   const add=(path,width,alpha)=>{c.strokeStyle='rgba(246,251,255,'+alpha+')';c.lineWidth=width;c.stroke(path);};
+   const path=new Path2D(),tips=new Path2D(),rays=new Path2D(),point=(a,r)=>[Math.cos(a)*r,Math.sin(a)*r];
+   const link=(p,ax,ay,bx,by)=>{p.moveTo(ax,ay);p.lineTo(bx,by);};
+   for(let i=0;i<6;i++){
+     const a=i*Math.PI/3+type*.137,L=39+(i*11+type*7)%15;
+     const tip=point(a,L);link(path,0,0,...tip);
+     for(const sign of [-1,1]){
+       for(let k=0;k<2+(type%2);k++){
+         if((i*3+k+type+sign)%6===0)continue;
+         const mid=point(a,L*(.40+.18*k)),branch=point(a+sign*(.73+(i%3)*.086),L*(.27-k*.050));
+         link(k===0?rays:tips,...mid,mid[0]+branch[0],mid[1]+branch[1]);
+       }
+     }
+   }
+   add(path,6.8,.12);add(path,2.9,.75);add(rays,2.6,.75);add(tips,2.0,.62);
+   c.resetTransform();blob(c,64,64,18,.38,type+4);
+   return img.toDataURL('image/png');
  }
- const crystals=[], crystalSet=flakesLayer?[0,1,2,3].map(icon):[], crystalLimit=15;
+ const crystals=[], crystalSet=flakesLayer?Array.from({length:12},(_,i)=>nearFlake(i)):[], crystalLimit=15;
  if(flakesLayer)for(let i=0;i<crystalLimit;i++){
    const el=document.createElement('img');el.alt='';el.draggable=false;el.decoding='sync';
-   el.src=crystalSet[i%crystalSet.length]; flakesLayer.append(el); crystals.push({el,x:0,y:0,ox:0,oy:0,s:0,p:0,op:0,spin:0,v:0,d:0,phase:0});
+   el.src=crystalSet[i%crystalSet.length];flakesLayer.append(el);
+   crystals.push({el,x:0,y:0,ox:0,oy:0,s:0,p:0,op:0,spin:0,v:0,d:0,phase:0,variant:-1,z:0});
  }
  let crystalCount=0,crystalHits=0;
  function seedCrystal(p,start){
    p.x=p.ox=rand(9,W-9);p.y=p.oy=start?rand(5,Math.max(6,H-15)):rand(-150,-30);
-   p.p=p.op=rand(0,6.283);p.spin=rand(-.56,.56);p.v=rand(31,58);p.d=rand(-12,15);p.phase=rand(0,6.283);
-   p.s=rand(mobile.matches?11.8:14.0,mobile.matches?20.5:24.0);
-   p.el.style.width=p.s.toFixed(1)+'px';p.el.style.opacity=rand(.67,.95).toFixed(2);
+   p.p=p.op=rand(0,6.283);p.spin=rand(-.73,.73);p.v=rand(28,67);p.d=rand(-15,18);p.phase=rand(0,6.283);
+   const structured=Math.random()<.22, variant=structured?8+(Math.random()*4|0):(Math.random()*8|0);
+   p.z=Math.random();
+   p.s=structured?rand(mobile.matches?11.4:13.0,mobile.matches?18.7:22.7):rand(6.3,mobile.matches?17.1:22.0);
+   if(p.variant!==variant){p.variant=variant;p.el.src=crystalSet[variant]}
+   p.el.style.width=p.s.toFixed(1)+'px';p.el.style.opacity=(structured?rand(.45,.74):rand(.27,.94)).toFixed(2);
  }
  function fitCrystals(){
    const n=(mobile.matches?[3,4,5,6]:(W>1000?[6,9,12,15]:[5,7,10,12]))[intensity];
@@ -145,8 +153,9 @@ window.createDeskSnow=({desktop,panel,win,clock})=>{
  function recycle(p,first=false){
    const k=Math.random(),z=p.z=k<.16?0:k<.59?1:k<.94?2:3;
    p.x=p.ox=rand(0,W); p.y=p.oy=first?rand(0,H):rand(-74,-5);
-   p.s=z===0?rand(1.34,2.04):z===1?rand(1.7,3.35):z===2?rand(2.76,4.65):rand(4.1,7.65);
-   p.dx=rand(-12,18);p.v=density(z);p.a=rand(0,6.28);p.rate=rand(.53,1.12);
+   p.s=z===0?rand(1.18,2.36):z===1?rand(1.62,3.65):z===2?rand(2.43,5.15):rand(3.3,8.25);
+   p.alpha=rand(.52,1);p.tex=(Math.random()*4|0)+z*4;
+   p.dx=rand(-14,17);p.v=density(z);p.a=rand(0,6.28);p.rate=rand(.53,1.12);
  }
  function fitBudget(){
    if(!W||!H)return;
@@ -244,7 +253,7 @@ window.createDeskSnow=({desktop,panel,win,clock})=>{
    if(nl>=limit)return false;
    const f=loose[nl++];
    f.x=f.ox=x;f.y=f.oy=y;f.s=sz;f.vx=vx;f.vy=vy;f.kind=kind;f.age=0;f.noDeposit=false;f.broke=false;
-   f.tex=kind===1?(4+(Math.random()*8|0)):kind===2?12:13;
+   f.tex=kind===2?12:kind===1?(4+(Math.random()*8|0)):(Math.random()*4|0);f.alpha=kind===2?rand(.52,.86):rand(.48,1);
    f.g=kind===2?rand(92,155):kind===1?rand(190,323):rand(151,294);
    f.end=kind===2?rand(.35,.72):rand(1.3,2.72);f.volume=vol;f.lip=lip;f.side=side;
    return true;
@@ -340,10 +349,13 @@ window.createDeskSnow=({desktop,panel,win,clock})=>{
    }
  }
  function drag(vx,vy){
-   if(!active)return;
    vxDrag=vx;vyDrag=vy;dragFresh=performance.now();if(!dragging){dragging=true;panel.dataset.dragging='true'}
  }
- function endDrag(){if(dragging)delete panel.dataset.dragging;dragging=false;slidingDrag=false;vxDrag=vyDrag=0}
+ function endDrag(){
+   if(dragging)delete panel.dataset.dragging;
+   if(panRaf){cancelAnimationFrame(panRaf);panRaf=0}
+   commitPan();dragging=false;slidingDrag=false;vxDrag=vyDrag=0;
+ }
  function dragStep(dt){
    if(!dragging||performance.now()-dragFresh>92){slidingDrag=false;return;}
    const speed=Math.hypot(vxDrag,vyDrag);
@@ -514,7 +526,8 @@ window.createDeskSnow=({desktop,panel,win,clock})=>{
    let dirty=capDirty,peak=0;
    for(let i=0;i<N;i++){
      const delta=m[i]-vis[i];if(Math.abs(delta)>.012){vis[i]+=force?delta:delta*(delta<0?.75:.66);dirty=true;}
-     profile[i]=foot[i]-vis[i];peak=Math.max(peak,vis[i]);
+     const grain=Math.min(1,vis[i]*.27)*(.27*Math.sin(i*2.17)+.20*Math.sin(i*.83+.68));
+     profile[i]=foot[i]-vis[i]+grain;peak=Math.max(peak,vis[i]);
    }
    if(!force&&!dirty)return;
    capDirty=false;lastCap=t;
@@ -568,8 +581,8 @@ window.createDeskSnow=({desktop,panel,win,clock})=>{
      if(y<-5||y>H+4)continue;
      const behind=hasWindow&&x>rx+2&&x<rx+width-2&&y>ry+4&&y<ry+height-3;
      if(behind&&p.z<2)continue;
-     ctx.globalAlpha=layers[p.z]*(behind?.43:1);
-     stamp(p.z,x,y,p.s);
+     ctx.globalAlpha=layers[p.z]*p.alpha*(behind?.38:1);
+     stamp(p.tex,x,y,p.s);
    }
    ctx.globalAlpha=1;
    paintFloor(t);ctx.drawImage(shelf,0,H-17,W,17);
@@ -577,7 +590,7 @@ window.createDeskSnow=({desktop,panel,win,clock})=>{
      const p=loose[i],x=mix(p.ox,p.x,a),y=mix(p.oy,p.y,a);
      const behind=hasWindow&&x>rx+3&&x<rx+width-3&&y>ry+10&&y<ry+height-3;
      const fade=Math.min(1,p.age*22)*Math.min(1,Math.max(0,(p.end-p.age)*4.2));
-     ctx.globalAlpha=fade*(p.kind===2?.255:behind?.78:.95);
+     ctx.globalAlpha=fade*p.alpha*(p.kind===2?.23:behind?.76:.93);
      stamp(p.tex,x,y,p.kind===2?p.s*(1+p.age*1.35):p.s);
    }
    ctx.globalAlpha=1;paintCap(t);paintCrystals(a,t);
@@ -590,6 +603,10 @@ window.createDeskSnow=({desktop,panel,win,clock})=>{
       cap:[...m],peak:Math.max(...m),window:hasWindow?{x:wx,y:wy,w:width,h:height}:null,
       surface:[scene.width,scene.height], onShake:shakeIssued>0&&t-shakeIssued<600, shakes:stage});
  }
+ // Dedicated, uncapped compositor path for the window and its attached cap.
+ // Only the latest pointer target reaches CSS; unrelated canvas settings never
+ // decide whether a monitor refresh receives a new window transform.
+ function samplePan(){panRaf=0;commitPan();}
  function commitPan(){
    if(shownX===X&&shownY===Y)return;
    shownX=X;shownY=Y;panel.style.transform=translate(X,Y);
@@ -601,7 +618,7 @@ window.createDeskSnow=({desktop,panel,win,clock})=>{
      const start=performance.now(),dt=t-last;last=t;
      if(t-next>24)next=t+BEAT;else next+=BEAT;
      lag+=Math.min(.054,Math.max(.0005,dt*.001));
-     commitPan();const shakeX=motion(t);
+     const shakeX=motion(t);
      if(shakeX!==settling){win.style.transform=shakeX?'translateX('+shakeX.toFixed(2)+'px)':'';settling=shakeX}
      wx=originX+X+shakeX;wy=originY+Y;
      while(lag>=STEP){step(STEP);lag-=STEP;}
@@ -651,6 +668,6 @@ window.createDeskSnow=({desktop,panel,win,clock})=>{
  new ResizeObserver(geometry).observe(panel);
  document.addEventListener('visibilitychange',sync);reduced.addEventListener('change',sync);
  mobile.addEventListener('change',()=>{sizeLayers();geometry()});
- return {shed,move(x,y){X=x;Y=y;if(!dragging||!active)commitPan();if(!active){wx=originX+X;wy=originY+Y}},geometry,setIntensity,drag,endDrag,setEnabled(value){enabled=value;sync()},
+ return {shed,move(x,y){X=x;Y=y;if(dragging){if(!panRaf)panRaf=requestAnimationFrame(samplePan)}else{if(panRaf){cancelAnimationFrame(panRaf);panRaf=0}commitPan()}if(!active){wx=originX+X;wy=originY+Y}},geometry,setIntensity,drag,endDrag,setEnabled(value){enabled=value;sync()},
     stopShake(){shakeStarted=-1;if(settling){settling=0;win.style.transform=''}}};
 };
