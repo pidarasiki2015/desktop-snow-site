@@ -190,3 +190,28 @@
 @media(max-width:1359px){
  #features{max-width:976px;grid-template-columns:minmax(0,1fr);row-gap:clamp(24px,4vw,42px)}
 }
+
+/* FAQ: keep native disclosure semantics; animate only where supported. */
+.faq .answers details{transition:border-color 230ms ease}
+.faq .answers details[open]{border-color:#92b3d2}
+.faq .answers summary{transition:color 180ms ease}
+.faq .answers summary:focus-visible{outline:2px solid #285b87;outline-offset:3px;border-radius:4px}
+.faq .answers details[open]>summary{color:#225c8d}
+.faq .answers .faq-toggle{display:block;width:26px;height:26px;flex:0 0 26px;padding:3px;border-radius:50%;transition:background-color 220ms ease}
+.faq .answers details[open] .faq-toggle{transform:none;background-color:#dbeaf7}
+.faq .answers .faq-toggle-stem{transform-origin:12px 12px;transition:transform 240ms cubic-bezier(.2,.8,.25,1),opacity 170ms ease}
+.faq .answers details[open] .faq-toggle-stem{transform:rotate(90deg) scaleX(.75);opacity:0}
+@supports selector(details::details-content) and (interpolate-size:allow-keywords) and (transition-behavior:allow-discrete){
+ .faq .answers details::details-content{interpolate-size:allow-keywords;block-size:0;overflow:clip;opacity:0;transform:translateY(-4px);transition:block-size 280ms cubic-bezier(.25,.75,.25,1),opacity 200ms ease,transform 250ms ease,content-visibility 280ms allow-discrete}
+ .faq .answers details[open]::details-content{block-size:auto;opacity:1;transform:none}
+}
+@keyframes faq-reveal{from{opacity:0;transform:translateY(-4px)}to{opacity:1;transform:none}}
+@supports not ((selector(details::details-content)) and (interpolate-size:allow-keywords) and (transition-behavior:allow-discrete)){
+ @media(prefers-reduced-motion:no-preference){.faq .answers details[open]>p{animation:faq-reveal 220ms ease-out}}
+}
+@media(prefers-reduced-motion:reduce){
+ .faq .answers details,.faq .answers summary,.faq .answers .faq-toggle,.faq .answers .faq-toggle-stem{transition:none}
+ @supports selector(details::details-content){
+  .faq .answers details::details-content{transition:none;transform:none}
+ }
+}
