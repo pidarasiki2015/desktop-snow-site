@@ -181,3 +181,12 @@
 .recording-text strong{font-size:14px;font-weight:650;color:#21394f}
 #viewer .media video{object-fit:contain}
 @media(max-width:420px){#watch-demo{grid-template-columns:82px minmax(0,1fr);gap:9px}.recording-text strong{font-size:13px}}
+
+/* Keep the settings captures close to their 976px source width without upscaling. */
+#features{width:min(1440px,calc(100% - clamp(28px,6vw,96px)));max-width:none;grid-template-columns:minmax(280px,1fr) minmax(0,976px);column-gap:clamp(32px,3.5vw,56px)}
+#features .gallery{width:100%;min-width:0}
+#features .story{max-width:60ch}
+#smartscreen{scroll-margin-block-start:20px}
+@media(max-width:1359px){
+ #features{max-width:976px;grid-template-columns:minmax(0,1fr);row-gap:clamp(24px,4vw,42px)}
+}
