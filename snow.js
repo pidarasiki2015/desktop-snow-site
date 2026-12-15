@@ -1,4 +1,4 @@
-/* WindowDesk 09 · Canvas 2D. Classic Desktop Snow powder and rounded snow ledges. */
+/* WindowDesk 10 · Canvas 2D. Classic Desktop Snow powder and rounded snow ledges. */
 'use strict';
 window.createDeskSnow=({desktop,panel,win,clock})=>{
  const cap=document.getElementById('window-snow'),scene=document.getElementById('scene-snow');
@@ -14,6 +14,8 @@ window.createDeskSnow=({desktop,panel,win,clock})=>{
  const N=72,F=144,STEP=1/120, BEAT=1000/60, CAPTOP=37,CAPHEIGHT=52,BLEED=4,R=8;
  const m=new Float32Array(N),vis=new Float32Array(N),profile=new Float32Array(N),foot=new Float32Array(N);
  const floor=Float32Array.from({length:F},(_,i)=>1.85+Math.sin(i*.27)*.75+Math.cos(i*.12)*.55);
+ const floorProfile=Float32Array.from(floor,h=>-h);
+ let capX=0,capY=1;
  const intensitys=[.58,1,1.49,1.92];
  let intensity=1, vxDrag=0,vyDrag=0,dragClock=0,dragFresh=-100,dragging=false,slidingDrag=false,dragMass=0,dragBursts=0;
  let floorSwept=0,cursorFloorMass=0;
@@ -33,7 +35,7 @@ window.createDeskSnow=({desktop,panel,win,clock})=>{
  // Pointer strokes are measured in CSS pixels, not events, simulation ticks or integer columns.
  const queueSize=48,brushInput=new Float32Array(queueSize*4);
  function band(size){
-   return {weight:new Float32Array(size),depth:new Float32Array(size),touch:new Float64Array(size).fill(-1000),
+   return {weight:new Float32Array(size),
      lo:size,hi:-1,dir:0,travel:0,mass:0,x:0,y:0,emittedAt:-1000,lastSeen:-1000,dirty:[0,0,0,0]};
  }
  const rimBrush=band(N),barBrush=band(F);
@@ -146,12 +148,12 @@ window.createDeskSnow=({desktop,panel,win,clock})=>{
      crystalCount=n;
    }
  }
- function stepCrystals(dt){
+ function stepCrystals(dt,collide){
    for(let i=0;i<crystalCount;i++){
      const p=crystals[i];p.ox=p.x;p.oy=p.y;p.op=p.p;
      p.x+=(wind*.55+p.d+Math.sin(p.phase+sim*1.38)*10)*dt;
      p.y+=p.v*dt;p.p+=p.spin*dt;
-     if(hasWindow && p.x>=wx && p.x<=wx+width){
+     if(collide && p.x>=wx && p.x<=wx+width){
        const u=(p.x-wx)/width,b=wy+lipAt(foot,u)-lipAt(m,u)-p.s*.25;
        if(p.oy<b && p.y>=b){add(u,4.3);crystalHits++;seedCrystal(p,false);continue;}
      }
@@ -217,6 +219,10 @@ window.createDeskSnow=({desktop,panel,win,clock})=>{
    const old=width;
    const box=panel.getBoundingClientRect();
    originX=box.left-rect.left-shownX;originY=box.top-rect.top-shownY;
+   if(!panel.dataset.transitioning){
+     const c=cap.getBoundingClientRect();
+     capX=c.left-box.left+BLEED;capY=c.top-box.top+CAPTOP;
+   }
    width=box.width; height=box.height;
    if(width!==old||!shades){
      capR=Math.min(devicePixelRatio||1,2.5);
@@ -295,8 +301,8 @@ window.createDeskSnow=({desktop,panel,win,clock})=>{
      if(l2<.0016)return; // Discard duplicates, not successive subpixel movement.
      const min=Math.min(y,py),max=Math.max(y,py),left=Math.min(x,px),right=Math.max(x,px);
      const bx=originX+shownX+settling,by=originY+shownY;
-     if((hasWindow&&min<=by+5&&max>=by-43&&right>=bx-23&&left<=bx+width+23)||
-        (min<=H+8&&max>=H-24&&right>=0&&left<=W)){
+     if((hasWindow&&!panel.dataset.transitioning&&min<=by+capY+R+.7&&max>=by+capY-37&&right>=bx+capX-.6&&left<=bx+capX+width+.6)||
+        (min<=H+.5&&max>=H-16&&right>=0&&left<=W)){
        const k=qEnd*4;brushInput[k]=px;brushInput[k+1]=py;brushInput[k+2]=x;brushInput[k+3]=y;
        qEnd=(qEnd+1)%queueSize;if(qEnd===qStart)qStart=(qStart+1)%queueSize;
        brushInputs++;
@@ -315,42 +321,66 @@ window.createDeskSnow=({desktop,panel,win,clock})=>{
  host.addEventListener('pointermove',enqueueBrush,{passive:true});
  host.addEventListener('pointerleave',()=>{pt=-1000},{passive:true});
  host.addEventListener('pointerdown',()=>{pt=-1000;qStart=qEnd},{passive:true});
- // Integral of a smooth, compact brush. Integrating each segment removes the
- // same snow at 60, 120 and 144 Hz, including slow movement below one CSS pixel.
- function integral(u){
-   const x=Math.min(1,Math.abs(u));
-   return Math.sign(u)*x*(1-x*x*(1-.5*x));
+ // Match the quadratic contour painted by drawTop/paintLedge. Its x is
+ // linear between successive midpoints; the first half-segment and last line
+ // reduce to linear interpolation. This reads what the pointer actually sees,
+ // not the upcoming simulation height or the height before a previous swipe.
+ function drawnTop(curve,q){
+   const last=curve.length-1;
+   if(q<=.5)return mix(curve[0],curve[1],clamp(q,0,.5));
+   if(q>=last-.5)return mix(curve[last-1],curve[last],clamp(q-last+1,.5,1));
+   const i=Math.floor(q+.5),t=q-i+.5,one=1-t;
+   const a=(curve[i-1]+curve[i])*.5,b=(curve[i]+curve[i+1])*.5;
+   return one*one*a+2*one*t*curve[i]+t*t*b;
  }
- function brushStamp(b,arr,left,w,base,radius,x0,y0,x1,y1,windowed,t){
-   const dx=x1-x0,dy=y1-y0,len=Math.hypot(dx,dy),n=arr.length-1,span=w/n;
+ function rimBottom(x,w){
+   const d=Math.min(x,w-x);if(d>=R)return .14;
+   // Invert the corner's quadratic using its actual x offsets (0, .45, 8).
+   const t=(Math.sqrt(.81+4*(R-.9)*Math.max(0,d))-.9)/(2*(R-.9)),u=1-t;
+   return u*u*R+u*t*1.6+t*t*.17;
+ }
+ function brushStamp(b,curve,left,w,base,radius,x0,y0,x1,y1,windowed){
+   const dx=x1-x0,dy=y1-y0,len=Math.hypot(dx,dy),n=curve.length-1,span=w/n;
    if(len<.04)return;
-   const lo=clamp(Math.floor((Math.min(x0,x1)-radius-left)/span),0,n);
-   const hi=clamp(Math.ceil((Math.max(x0,x1)+radius-left)/span),0,n);
-   let touched=false;
-   for(let i=lo;i<=hi;i++){
-     const x=left+span*i,edge=base+(windowed?foot[i]:0);
-     // Retain the original local contact depth while a stroke passes. The
-     // cursor can finish clearing a mound without following its falling crest.
-     const depth=t-b.touch[i]<142?Math.max(arr[i],b.depth[i]):arr[i];
-     const top=edge-depth-(windowed?5.8:6.7),bottom=edge+(windowed?4.8:7.0);
-     let a=0,z=1;
-     if(Math.abs(dy)<.001){if(y0<top||y0>bottom)continue;}
-     else{
-       const k=(top-y0)/dy,j=(bottom-y0)/dy;
-       a=Math.max(0,Math.min(k,j));z=Math.min(1,Math.max(k,j));if(z<=a)continue;
-     }
-     const u=(x-x0)/radius;
-     let travel;
-     if(Math.abs(dx)>.075)travel=radius*len/Math.abs(dx)*Math.abs(integral(u-a*dx/radius)-integral(u-z*dx/radius));
-     else{
-       const r=clamp(Math.abs(u),0,1);travel=len*(z-a)*(1-smooth(r));
-     }
-     if(travel<.00015)continue;
-     b.depth[i]=depth;b.touch[i]=t;b.weight[i]+=travel;
-     b.lo=Math.min(b.lo,i);b.hi=Math.max(b.hi,i);touched=true;
+   const pad=.56, low=base-(windowed?37:15), high=base+(windowed?R:0)+pad;
+   // Crop the path to the snow strip before subdividing, even for sparse
+   // high-speed events. No hit test (or kernel) runs on the rest of the scene.
+   let a=0,z=1;
+   if(!dx){if(x0<left-pad||x0>left+w+pad)return;}
+   else{
+     const j=(left-pad-x0)/dx,k=(left+w+pad-x0)/dx;
+     a=Math.max(a,Math.min(j,k));z=Math.min(z,Math.max(j,k));
    }
-   if(touched){
-     b.travel+=len;
+   if(!dy){if(y0<low||y0>high)return;}
+   else{
+     const j=(low-y0)/dy,k=(high-y0)/dy;
+     a=Math.max(a,Math.min(j,k));z=Math.min(z,Math.max(j,k));
+   }
+   if(z<=a)return;
+   const parts=Math.min(120,Math.ceil((z-a)*Math.max(Math.abs(dx)/1.4,Math.abs(dy)/.58))),travel=(z-a)*len/parts;
+   let contactTravel=0;
+   for(let k=0;k<parts;k++){
+     const t=a+(z-a)*(k+.5)/parts,x=x0+t*dx-left,y=y0+t*dy-base;
+     const pitch=clamp(x/span,0,n);
+     const top=drawnTop(curve,pitch),bottom=windowed?rimBottom(x,w):0,depth=bottom-top;
+     if(depth<.12)continue;
+     // No body-sized cursor rectangle. Only the hotspot and a subpixel
+     // feather at the antialiased boundary are allowed to start an erosion.
+     const inside=Math.min(y-top,bottom-y,x,w-x);
+     if(inside<=-pad)continue;
+     const e=travel*smooth(clamp((inside+pad)/.91,0,1));
+     if(e<.00012)continue;
+     contactTravel+=e;
+     const lo=Math.max(0,Math.ceil((x-radius)/span)),hi=Math.min(n,Math.floor((x+radius)/span));
+     for(let i=lo;i<=hi;i++){
+       const reach=1-Math.abs(i*span-x)/radius;
+       const dose=e*smooth(clamp(reach,0,1));
+       if(dose<.00015)continue;
+       b.weight[i]+=dose;b.lo=Math.min(b.lo,i);b.hi=Math.max(b.hi,i);
+     }
+   }
+   if(contactTravel){
+     b.travel+=contactTravel;
      if(Math.abs(dx)>.10)b.dir=Math.sign(dx);
    }
  }
@@ -384,7 +414,7 @@ window.createDeskSnow=({desktop,panel,win,clock})=>{
    let amount=0,x=0,y=0,lo=arr.length,hi=-1;
    const span=w/(arr.length-1),residue=windowed?.32:.16;
    for(let i=b.lo;i<=b.hi;i++){
-     const h=arr[i],vol=Math.max(0,h-residue)*(1-Math.exp(-(windowed?.204:.180)*b.weight[i]));
+     const h=arr[i],vol=Math.max(0,h-residue)*(1-Math.exp(-(windowed?.303:.251)*b.weight[i]));
      b.weight[i]=0;if(vol<.00008)continue;
      arr[i]-=vol;amount+=vol;x+=i*vol;y+=(windowed?foot[i]-h*.83:-h*.64)*vol;
      if(windowed)vis[i]=arr[i]; // No additional lerp behind the actual cursor.
@@ -446,15 +476,16 @@ window.createDeskSnow=({desktop,panel,win,clock})=>{
  function brushTick(t){
    brushRaf=0;if(!active)return;
    const start=probe?performance.now():0;
-   const bx=originX+shownX+settling,by=originY+shownY;
+   const bx=originX+shownX+settling+capX,by=originY+shownY+capY;
+   const windowed=hasWindow&&!panel.dataset.transitioning;
    while(qStart!==qEnd){
      const k=qStart*4,x0=brushInput[k],y0=brushInput[k+1],x1=brushInput[k+2],y1=brushInput[k+3];
      qStart=(qStart+1)%queueSize;
-     if(hasWindow&&width>1&&Math.min(y0,y1)<=by+5&&Math.max(y0,y1)>=by-43){
-       brushStamp(rimBrush,m,bx,width,by,20,x0,y0,x1,y1,true,t);
+     if(windowed&&width>1&&Math.min(y0,y1)<=by+R+.6&&Math.max(y0,y1)>=by-37){
+       brushStamp(rimBrush,profile,bx,width,by,12,x0,y0,x1,y1,true);
      }
-     if(W>1&&Math.min(y0,y1)<=H+8&&Math.max(y0,y1)>=H-24){
-       brushStamp(barBrush,floor,0,W,H,24,x0,y0,x1,y1,false,t);
+     if(W>1&&Math.min(y0,y1)<=H+.56&&Math.max(y0,y1)>=H-16){
+       brushStamp(barBrush,floorProfile,0,W,H,13,x0,y0,x1,y1,false);
      }
    }
    applyBrush(rimBrush,m,true,bx,width,by,t);applyBrush(barBrush,floor,false,0,W,H,t);
@@ -582,14 +613,15 @@ window.createDeskSnow=({desktop,panel,win,clock})=>{
    sim+=dt;gust-=dt;
    if(gust<=0){windTo=rand(-27,36);gust=rand(2.2,5.2)}
    wind+=(windTo-wind)*dt*.53;
-   if(hasWindow){shakeStep(dt);dragStep(dt)}
+   const collide=hasWindow&&!panel.dataset.transitioning;
+   if(collide){shakeStep(dt);dragStep(dt)}
    for(let i=0;i<count;i++){
      const f=ambient[i],z=f.z;
      f.ox=f.x;f.oy=f.y;
      const sway=Math.sin(f.a+sim*f.rate);
      f.x+=dt*(f.dx+wind*(.66+.17*z)+sway*11);
      f.y+=dt*(f.v+Math.sin(f.a+sim*.65)*7);
-     if(hasWindow && f.y>wy-40 && f.oy<oldY+9 && Math.abs(wx-oldX)<60){
+     if(collide && f.y>wy-40 && f.oy<oldY+9 && Math.abs(wx-oldX)<60){
        // Sweep the falling particle against the moving, sloped surface.
        const u=clamp((f.x-wx)/width,0,1), v0=clamp((f.ox-oldX)/width,0,1);
        const s0=f.oy-(oldY+lipAt(foot,v0)-lipAt(m,v0)),s1=f.y-(wy+lipAt(foot,u)-lipAt(m,u));
@@ -603,8 +635,8 @@ window.createDeskSnow=({desktop,panel,win,clock})=>{
      if(f.y>=H){land(f.x,.71+f.s*.065);recycle(f);}
      else if(f.x<-11)f.x=f.ox=W+9;else if(f.x>W+11)f.x=f.ox=-9;
    }
-   stepCrystals(dt);oldX=wx;oldY=wy;
-   if(hasWindow)relax(dt);
+   stepCrystals(dt,collide);oldX=wx;oldY=wy;
+   if(collide)relax(dt);
    for(let i=nl-1;i>=0;i--){
      const f=loose[i];f.age+=dt;f.ox=f.x;f.oy=f.y;
      if(f.lip>0 && !f.hasDetached){
@@ -641,7 +673,7 @@ window.createDeskSnow=({desktop,panel,win,clock})=>{
    g.lineTo(x+w,y+arr[n-1]);
  }
  function paintCap(t,force=false){
-   if(!hasWindow||!width||!shades||(!force&&t-lastCap<(dragging||gesture||sim-lastDragShed<.24?13:29)))return;
+   if(!hasWindow||panel.dataset.transitioning||!width||!shades||(!force&&t-lastCap<(dragging||gesture||sim-lastDragShed<.24?13:29)))return;
    let dirty=capDirty,peak=0;
    for(let i=0;i<N;i++){
      const delta=m[i]-vis[i];if(Math.abs(delta)>.012){vis[i]+=force?delta:delta*(delta<0?.75:.66);dirty=true;}
@@ -701,9 +733,10 @@ window.createDeskSnow=({desktop,panel,win,clock})=>{
    const partial=lo>0||hi<F-1;
    if(partial){floorCtx.save();floorCtx.beginPath();floorCtx.rect(left,0,right-left,17);floorCtx.clip();}
    floorCtx.clearRect(left,0,right-left,17);
-   floorCtx.beginPath();floorCtx.moveTo(0,17-floor[0]);
-   for(let i=1;i<F;i++)floorCtx.quadraticCurveTo((i-1)*step,17-floor[i-1],(i-.5)*step,17-(floor[i-1]+floor[i])*.5);
-   floorCtx.lineTo(W,17-floor[F-1]);floorCtx.lineTo(W,17);floorCtx.lineTo(0,17);floorCtx.closePath();
+   for(let i=Math.max(0,lo-2);i<=Math.min(F-1,hi+2);i++)floorProfile[i]=-floor[i];
+   floorCtx.beginPath();floorCtx.moveTo(0,17+floorProfile[0]);
+   for(let i=1;i<F;i++)floorCtx.quadraticCurveTo((i-1)*step,17+floorProfile[i-1],(i-.5)*step,17+(floorProfile[i-1]+floorProfile[i])*.5);
+   floorCtx.lineTo(W,17+floorProfile[F-1]);floorCtx.lineTo(W,17);floorCtx.lineTo(0,17);floorCtx.closePath();
    floorCtx.fillStyle=floorShade;floorCtx.fill();if(partial)floorCtx.restore();
  }
  function stamp(tex,x,y,r){
@@ -715,11 +748,11 @@ window.createDeskSnow=({desktop,panel,win,clock})=>{
  }
  function paint(a,t){
    ctx.clearRect(0,0,W,H);
-   const rx=originX+X+motion(t),ry=originY+Y;
+   const rx=originX+X+motion(t),ry=originY+Y,occlude=hasWindow&&!panel.dataset.transitioning;
    for(let i=0;i<count;i++){
      const p=ambient[i],x=mix(p.ox,p.x,a),y=mix(p.oy,p.y,a);
      if(y<-5||y>H+4)continue;
-     const behind=hasWindow&&x>rx+2&&x<rx+width-2&&y>ry+4&&y<ry+height-3;
+     const behind=occlude&&x>rx+2&&x<rx+width-2&&y>ry+4&&y<ry+height-3;
      if(behind&&p.z<2)continue;
      ctx.globalAlpha=layers[p.z]*p.alpha*(behind?.38:1);
      stamp(p.tex,x,y,p.s);
@@ -728,7 +761,7 @@ window.createDeskSnow=({desktop,panel,win,clock})=>{
    paintFloor(t);
    for(let i=0;i<nl;i++){
      const p=loose[i],x=mix(p.ox,p.x,a),y=mix(p.oy,p.y,a);
-     const behind=hasWindow&&x>rx+3&&x<rx+width-3&&y>ry+10&&y<ry+height-3;
+     const behind=occlude&&x>rx+3&&x<rx+width-3&&y>ry+10&&y<ry+height-3;
      const fade=Math.min(1,p.age*22)*Math.min(1,Math.max(0,(p.end-p.age)*4.2));
      ctx.globalAlpha=fade*p.alpha*(p.kind===2?.23:behind?.76:.93);
      stamp(p.tex,x,y,p.kind===2?p.s*(1+p.age*1.35):p.s);
@@ -740,7 +773,7 @@ window.createDeskSnow=({desktop,panel,win,clock})=>{
    probe({t,work,dt,brushWork,brushCapPaints,brushFloorPaints,brushDustPaints,brushInputs,plumeCount,plumeLive:[...plumeLive],plumeBorn:[...plumeBorn],active,frames,hits,slides,slideMass,manualMass,sim,lastSlide,slideSide,
       slideStarted,detaches,traceX,traceY,traceV,tracks,swept,cursorMass,cursorShots,crystalCount,crystalHits,
       loose:nl,particles:count,rebuilds,level,scale:ratio,intensity,floor:[...floor],floorSwept,cursorFloorMass,dragMass,dragBursts,dragging,slidingDrag,
-      cap:[...m],peak:Math.max(...m),window:hasWindow?{x:wx,y:wy,w:width,h:height}:null,
+      cap:[...m],visibleCap:hasWindow?[...profile]:null,visibleBar:[...floorProfile],capX,capY,peak:Math.max(...m),window:hasWindow?{x:wx,y:wy,w:width,h:height}:null,
       surface:[scene.width,scene.height], onShake:shakeIssued>0&&t-shakeIssued<600, shakes:stage});
  }
  // Dedicated, uncapped compositor path for the window and its attached cap.
@@ -785,7 +818,7 @@ window.createDeskSnow=({desktop,panel,win,clock})=>{
    else{
      endDrag();commitPan();if(id)cancelAnimationFrame(id);id=0;nl=0;gesture=null;shakeStarted=-1;settling=0;pt=-1000;qStart=qEnd;
      if(brushRaf)cancelAnimationFrame(brushRaf);brushRaf=0;brushAt=0;plumeCount=0;plumeLive.fill(0);clearPlumes();
-     for(const b of [rimBrush,barBrush]){b.mass=b.x=b.y=0;b.travel=0;b.touch.fill(-1000);}
+     for(const b of [rimBrush,barBrush]){b.mass=b.x=b.y=0;b.travel=0;}
      win.style.transform='';if(observed&&!document.hidden){paintFloor(0,true);paintCap(0,true);paintStill()}
      report(performance.now(),0,0);
    }
