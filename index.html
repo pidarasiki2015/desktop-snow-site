@@ -4,6 +4,8 @@
  <meta charset="utf-8">
  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
  <meta name="theme-color" content="#1d3148">
+ <script src="theme.js?v=8c5b3d8946"></script>
+ <link rel="stylesheet" href="theme.css?v=72415ff185">
  <meta name="description" data-i18n-content="hero.lead" content="Snow piles up on your windows and taskbar. Give a window a shake to send it flying.">
  <title>Desktop Snow | Snow on your Windows desktop</title>
  <link rel="canonical" href="https://pidarasiki2015.github.io/desktop-snow-site/">
@@ -22,10 +24,10 @@
  <link rel="icon" href="favicon.ico">
  <link rel="stylesheet" href="style.css?v=04">
  <link rel="stylesheet" href="windows.css?v=11-faq-motion">
- <script defer src="i18n.js?v=11-gallery-faq"></script>
+ <script defer src="i18n.js?v=11-local-gallery"></script>
  <script defer src="app.js?v=04"></script>
  <script defer src="snow.js?v=11-sweep-kick"></script>
- <script defer src="desk.js?v=11-dock-kick"></script>
+ <script defer src="desk.js?v=11-local-gallery"></script>
 </head>
 <body>
 <svg class="defs" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
@@ -50,6 +52,12 @@
 <main>
  <section class="scene" id="demo" data-recording-src="media/desktop-snow-a-little-snow-v4.mp4" data-recording-poster="media/desktop-snow-a-little-snow-v4-poster.webp" data-phase="0" aria-labelledby="product">
   <div class="desktop" id="desktop">
+   <div id="site-appearance" role="radiogroup" aria-label="Theme" hidden>
+    <span id="site-appearance-label" aria-hidden="true">Theme</span>
+    <button type="button" role="radio" data-theme-mode="system" aria-checked="true" aria-label="Use system theme" title="Use system theme"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8m-4-4v4"/></svg></button>
+    <button type="button" role="radio" data-theme-mode="light" aria-checked="false" aria-label="Light theme" title="Light theme" tabindex="-1"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg></button>
+    <button type="button" role="radio" data-theme-mode="dark" aria-checked="false" aria-label="Dark theme" title="Dark theme" tabindex="-1"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M20.8 14.1a8.9 8.9 0 0 1-10.9-11 9 9 0 1 0 10.9 11Z"/></svg></button>
+   </div>
    <img class="wallpaper" src="assets/evening.webp" width="1672" height="941" fetchpriority="high" alt="">
    <div class="float" id="float">
     <article class="window" id="window">
@@ -163,9 +171,9 @@
     <button type="button" data-shot="general" data-i18n="settings.general">General</button>
    </div>
    <div id="shots" style="background:#202020;border-radius:6px">
-    <figure class="shot" id="shot-snow"><img src="screenshots/settings-snow.webp?v=d46af6888ded" alt="Desktop Snow: snowfall settings" data-i18n-alt="settings.snowAlt" width="976" height="701" decoding="async" fetchpriority="low"></figure>
-    <figure class="shot" id="shot-decor"><img src="screenshots/settings-decor.webp?v=02676bafa7c6" alt="Desktop Snow: decoration settings" data-i18n-alt="settings.decorAlt" width="976" height="701" decoding="async" fetchpriority="low"></figure>
-    <figure class="shot" id="shot-general"><img src="screenshots/settings-general.webp?v=ede049f4f3e0" alt="Desktop Snow: general settings" data-i18n-alt="settings.generalAlt" width="976" height="701" decoding="async" fetchpriority="low"></figure>
+    <figure class="shot" id="shot-snow"><img src="screenshots/settings-en-snow.webp" data-settings-shot data-src-en="screenshots/settings-en-snow.webp" data-src-ua="screenshots/settings-uk-snow.webp" data-src-ru="screenshots/settings-snow.webp?v=d46af6888ded" loading="lazy" alt="Desktop Snow: snowfall settings" data-i18n-alt="settings.snowAlt" width="976" height="701" decoding="async" fetchpriority="low"></figure>
+    <figure class="shot" id="shot-decor"><img src="screenshots/settings-en-decor.webp" data-settings-shot data-src-en="screenshots/settings-en-decor.webp" data-src-ua="screenshots/settings-uk-decor.webp" data-src-ru="screenshots/settings-decor.webp?v=02676bafa7c6" loading="lazy" alt="Desktop Snow: decoration settings" data-i18n-alt="settings.decorAlt" width="976" height="701" decoding="async" fetchpriority="low"></figure>
+    <figure class="shot" id="shot-general"><img src="screenshots/settings-en-general.webp" data-settings-shot data-src-en="screenshots/settings-en-general.webp" data-src-ua="screenshots/settings-uk-general.webp" data-src-ru="screenshots/settings-general.webp?v=ede049f4f3e0" loading="lazy" alt="Desktop Snow: general settings" data-i18n-alt="settings.generalAlt" width="976" height="701" decoding="async" fetchpriority="low"></figure>
    </div>
    <button type="button" class="expand" id="expand" hidden><svg class="i" aria-hidden="true"><use href="#zoom"/></svg><span data-i18n="settings.expand">View screenshot</span></button>
   </div>

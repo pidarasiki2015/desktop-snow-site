@@ -270,7 +270,7 @@
  function select(name){
    if(name===selected)return;
    const prev=selected;selected=name;
-   const request=++galleryRequest,next=$('#shot-'+name),image=next.querySelector('img');
+   const next=$('#shot-'+name);
    for(const el of shots){
      const active=el===next;
      el.inert=!active;el.setAttribute('aria-hidden',String(!active));
@@ -283,6 +283,11 @@
    if(!prev){
      prepared=next;presentShot();return;
    }
+   prepareSelected();
+ }
+ function prepareSelected(){
+   const next=$('#shot-'+selected),image=next.querySelector('img'),request=++galleryRequest;
+   image.loading='eager';
    gallery.setAttribute('aria-busy','true');
    // Rapid retargets leave the current fully covered transition intact and
    // supersede the pending request. There is never more than one fading layer.
@@ -305,11 +310,19 @@
  });
  select('snow');new ResizeObserver(underline).observe(tabs);
  const viewer=$('#viewer'),media=$('.media'),caption=$('#viewer-name');
+ // Localization swaps the actual captures. Restart an interrupted tab decode,
+ // keeping the selected settings page and the dialog caption in sync.
+ new MutationObserver(()=>{
+   if(gallery.hasAttribute('aria-busy'))prepareSelected();
+   const shot=media.querySelector('img[data-settings-shot]');
+   if(shot)caption.textContent=shot.alt;
+ }).observe(document.documentElement,{attributes:true,attributeFilter:['lang']});
  function openShot(){
    const shot=prepared?.id==='shot-'+selected?prepared:stable;
    const img=shot?.querySelector('img');
    if(!img)return;
-   caption.textContent=img.alt;media.replaceChildren(img.cloneNode());viewer.showModal();
+   const enlarged=img.cloneNode();enlarged.loading='eager';
+   caption.textContent=img.alt;media.replaceChildren(enlarged);viewer.showModal();
  }
  $('#shots').addEventListener('click',e=>{if(e.target.closest('img'))openShot()});
  $('#expand').addEventListener('click',openShot);
