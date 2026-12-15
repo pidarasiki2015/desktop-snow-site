@@ -1,4 +1,4 @@
-/* WindowDesk 10 · Canvas 2D. Classic Desktop Snow powder and rounded snow ledges. */
+/* WindowDesk 11 · Canvas 2D. Classic Desktop Snow powder and rounded snow ledges. */
 'use strict';
 window.createDeskSnow=({desktop,panel,win,clock})=>{
  const cap=document.getElementById('window-snow'),scene=document.getElementById('scene-snow');
@@ -25,7 +25,7 @@ window.createDeskSnow=({desktop,panel,win,clock})=>{
  let oldX=0,oldY=0,wx=0,wy=0,lag=0,next=0,last=0,sim=0,id=0,reflow=0;
  let shakeStarted=-1,arm=0,shakeIssued=0,gesture=null,lastShed=-100;
  let settling=0,lastCap=-100,lastFloor=-100,capDirty=true,floorDirty=true,capShade=0;
- let observed=false,enabled=true,active=false,clockAt=0, wind=2,windTo=9,gust=0;
+ let observed=false,enabled=true,interactive=false,active=false,clockAt=0, wind=2,windTo=9,gust=0;
  let hits=0,frames=0,rebuilds=0,mean=0,jank=0,busy=0,good=0,leftWater=0,rightWater=0;
  let slides=0,slideMass=0,manualMass=0,spillClock=0,stage=0,drawCounter=0,lastSlide=0,slideSide=0;
  const limit=92, ambient=Array.from({length:242},()=>({x:0,y:0,ox:0,oy:0,z:0,s:0,v:0,dx:0,a:0,rate:0}));
@@ -312,7 +312,7 @@ window.createDeskSnow=({desktop,panel,win,clock})=>{
    px=x;py=y;pt=t;
  }
  function enqueueBrush(e){
-   if(!active||e.buttons||e.pointerType!=='mouse'||e.target.closest?.('#start-menu,.tray-pop')){pt=-1000;return;}
+   if(!interactive||e.buttons||e.pointerType!=='mouse'||e.target.closest?.('#start-menu,.tray-pop')){pt=-1000;return;}
    const points=e.getCoalescedEvents?.();
    if(points?.length)for(const p of points)queueBrush(p);
    // Some platforms omit the outer sample and others repeat the last coalesced point.
@@ -474,7 +474,7 @@ window.createDeskSnow=({desktop,panel,win,clock})=>{
    dustCtx.globalAlpha=1;brushDustPaints++;
  }
  function brushTick(t){
-   brushRaf=0;if(!active)return;
+   brushRaf=0;if(!interactive)return;
    const start=probe?performance.now():0;
    const bx=originX+shownX+settling+capX,by=originY+shownY+capY;
    const windowed=hasWindow&&!panel.dataset.transitioning;
@@ -496,6 +496,7 @@ window.createDeskSnow=({desktop,panel,win,clock})=>{
  }
  function drag(vx,vy){
    vxDrag=vx;vyDrag=vy;dragFresh=performance.now();if(!dragging){dragging=true;panel.dataset.dragging='true'}
+   if(!active&&(slidingDrag||Math.hypot(vx,vy)>=420))startScene();
  }
  function endDrag(){
    if(dragging)delete panel.dataset.dragging;
@@ -610,12 +611,14 @@ window.createDeskSnow=({desktop,panel,win,clock})=>{
    return x;
  }
  function step(dt){
-   sim+=dt;gust-=dt;
-   if(gust<=0){windTo=rand(-27,36);gust=rand(2.2,5.2)}
-   wind+=(windTo-wind)*dt*.53;
+   if(active){
+     sim+=dt;gust-=dt;
+     if(gust<=0){windTo=rand(-27,36);gust=rand(2.2,5.2)}
+     wind+=(windTo-wind)*dt*.53;
+   }
    const collide=hasWindow&&!panel.dataset.transitioning;
    if(collide){shakeStep(dt);dragStep(dt)}
-   for(let i=0;i<count;i++){
+   if(active)for(let i=0;i<count;i++){
      const f=ambient[i],z=f.z;
      f.ox=f.x;f.oy=f.y;
      const sway=Math.sin(f.a+sim*f.rate);
@@ -635,8 +638,8 @@ window.createDeskSnow=({desktop,panel,win,clock})=>{
      if(f.y>=H){land(f.x,.71+f.s*.065);recycle(f);}
      else if(f.x<-11)f.x=f.ox=W+9;else if(f.x>W+11)f.x=f.ox=-9;
    }
-   stepCrystals(dt,collide);oldX=wx;oldY=wy;
-   if(collide)relax(dt);
+   if(active){stepCrystals(dt,collide);if(collide)relax(dt);}
+   oldX=wx;oldY=wy;
    for(let i=nl-1;i>=0;i--){
      const f=loose[i];f.age+=dt;f.ox=f.x;f.oy=f.y;
      if(f.lip>0 && !f.hasDetached){
@@ -662,7 +665,7 @@ window.createDeskSnow=({desktop,panel,win,clock})=>{
        }
      }
      if(f.y>=H+f.s*.22||f.age>f.end||f.x<-32||f.x>W+32){
-       if(f.y>=H&&f.kind!==2&&!f.noDeposit)land(f.x,f.volume*.48+.14);
+       if(active&&f.y>=H&&f.kind!==2&&!f.noDeposit)land(f.x,f.volume*.48+.14);
        const end=loose[--nl];loose[nl]=f;loose[i]=end;
      }
    }
@@ -749,7 +752,7 @@ window.createDeskSnow=({desktop,panel,win,clock})=>{
  function paint(a,t){
    ctx.clearRect(0,0,W,H);
    const rx=originX+X+motion(t),ry=originY+Y,occlude=hasWindow&&!panel.dataset.transitioning;
-   for(let i=0;i<count;i++){
+   if(active)for(let i=0;i<count;i++){
      const p=ambient[i],x=mix(p.ox,p.x,a),y=mix(p.oy,p.y,a);
      if(y<-5||y>H+4)continue;
      const behind=occlude&&x>rx+2&&x<rx+width-2&&y>ry+4&&y<ry+height-3;
@@ -766,13 +769,13 @@ window.createDeskSnow=({desktop,panel,win,clock})=>{
      ctx.globalAlpha=fade*p.alpha*(p.kind===2?.23:behind?.76:.93);
      stamp(p.tex,x,y,p.kind===2?p.s*(1+p.age*1.35):p.s);
    }
-   ctx.globalAlpha=1;paintCap(t);paintCrystals(a,t);
+   ctx.globalAlpha=1;paintCap(t);if(active)paintCrystals(a,t);
  }
  function report(t,work,dt,brushWork=0){
    if(!probe)return;
-   probe({t,work,dt,brushWork,brushCapPaints,brushFloorPaints,brushDustPaints,brushInputs,plumeCount,plumeLive:[...plumeLive],plumeBorn:[...plumeBorn],active,frames,hits,slides,slideMass,manualMass,sim,lastSlide,slideSide,
+   probe({t,work,dt,brushWork,brushCapPaints,brushFloorPaints,brushDustPaints,brushInputs,plumeCount,plumeLive:[...plumeLive],plumeBorn:[...plumeBorn],active,interactive,frames,hits,slides,slideMass,manualMass,sim,lastSlide,slideSide,
       slideStarted,detaches,traceX,traceY,traceV,tracks,swept,cursorMass,cursorShots,crystalCount,crystalHits,
-      loose:nl,particles:count,rebuilds,level,scale:ratio,intensity,floor:[...floor],floorSwept,cursorFloorMass,dragMass,dragBursts,dragging,slidingDrag,
+      loose:nl,particles:count,ambientParticles:active?count:0,rebuilds,level,scale:ratio,intensity,floor:[...floor],floorSwept,cursorFloorMass,dragMass,dragBursts,dragging,slidingDrag,
       cap:[...m],visibleCap:hasWindow?[...profile]:null,visibleBar:[...floorProfile],capX,capY,peak:Math.max(...m),window:hasWindow?{x:wx,y:wy,w:width,h:height}:null,
       surface:[scene.width,scene.height], onShake:shakeIssued>0&&t-shakeIssued<600, shakes:stage});
  }
@@ -784,8 +787,18 @@ window.createDeskSnow=({desktop,panel,win,clock})=>{
    if(shownX===X&&shownY===Y)return;
    shownX=X;shownY=Y;panel.style.transform=translate(X,Y);
  }
+ // Pausing snowfall and suspending an offscreen/reduced-motion demo are
+ // different states. The sky can stop while interactive powder is in flight.
+ function skyOrEffects(){
+   return interactive&&(active||nl>0||settling!==0||shakeStarted>=0||
+     (!panel.hidden&&(!!gesture||(dragging&&performance.now()-dragFresh<92&&Math.hypot(vxDrag,vyDrag)>=250))));
+ }
+ function startScene(){
+   if(id||!skyOrEffects())return;
+   last=0;next=0;lag=0;id=requestAnimationFrame(tick);
+ }
  function tick(t){
-   id=0;if(!active)return;
+   id=0;if(!skyOrEffects()){paintStill();return;}
    if(!last){last=t-16.667;next=t}
    if(t>=next-1.9){
      const start=performance.now(),dt=t-last;last=t;
@@ -800,7 +813,7 @@ window.createDeskSnow=({desktop,panel,win,clock})=>{
      if(t>clockAt){clockAt=t+30000;clock()}
      const work=performance.now()-start;
      mean=mean*.968+work*.032;jank=jank*.97+(dt>24?1:0)*.03;
-     if(t-shakeIssued>3100&&!gesture&&!slidingDrag&&nl<5 && drawCounter%96===0){
+     if(active&&t-shakeIssued>3100&&!gesture&&!slidingDrag&&nl<5 && drawCounter%96===0){
        busy=(mean>6.7 || jank>.25)?busy+1:0;
        good=(mean<3.5 && jank<.09)?good+1:0;
        if(busy>=2&&level<2){busy=0;good=0;level++;sizeLayers()}
@@ -808,28 +821,45 @@ window.createDeskSnow=({desktop,panel,win,clock})=>{
      }
      report(t,work,dt);
    }
-   id=requestAnimationFrame(tick);
+   if(skyOrEffects())id=requestAnimationFrame(tick);else paintStill();
  }
  function sync(){
-   const on=observed&&enabled&&!document.hidden&&!reduced.matches;
-   if(on===active){if(!on&&observed){paintFloor(0,true);paintCap(0,true);paintStill()}return}
-   active=on;host.dataset.snow=on?'live':'still';if(flakesLayer)flakesLayer.hidden=!on;
-   if(on){last=0;next=0;lag=0;id=requestAnimationFrame(tick);clock()}
-   else{
+   const available=observed&&!document.hidden&&!reduced.matches;
+   const on=available&&enabled;
+   const changed=interactive!==available||active!==on;
+   interactive=available;active=on;
+   host.dataset.snow=on?'live':available?'paused':'still';
+   if(flakesLayer)flakesLayer.hidden=!on;
+   if(!changed){
+     if(!interactive&&observed&&!document.hidden){paintFloor(0,true);paintCap(0,true);paintStill();}
+     return;
+   }
+   if(available){
+     if(on)clock();
+     else{
+       // Remove sky pixels immediately, not the independent brush layer.
+       // An existing shaken flake can finish its flight without landing new snow.
+       paintFloor(0,true);paintCap(0,true);
+       if(nl)paint(1,performance.now());else paintStill();
+       if(!skyOrEffects()&&id){cancelAnimationFrame(id);id=0;}
+     }
+     startScene();
+   }else{
      endDrag();commitPan();if(id)cancelAnimationFrame(id);id=0;nl=0;gesture=null;shakeStarted=-1;settling=0;pt=-1000;qStart=qEnd;
      if(brushRaf)cancelAnimationFrame(brushRaf);brushRaf=0;brushAt=0;plumeCount=0;plumeLive.fill(0);clearPlumes();
      for(const b of [rimBrush,barBrush]){b.mass=b.x=b.y=0;b.travel=0;}
      win.style.transform='';if(observed&&!document.hidden){paintFloor(0,true);paintCap(0,true);paintStill()}
-     report(performance.now(),0,0);
    }
+   report(performance.now(),0,0);
  }
  function shed(power=1,dir=1,animate=true){
    if(!hasWindow||!width)return;
    stage++;shakeIssued=performance.now();
    const strength=clamp(power,.32,1), sign=Math.sign(dir)||1;
-   if(active){
+   if(interactive){
      gesture={power:strength,dir:sign,iter:0,seed:(Math.random()*N)|0,patch:rand(.25,.75)};
      if(animate){shakeStarted=shakeIssued;arm=Math.min(21,Math.max(9,W*.022));}
+     startScene();
    }else{
      for(let i=0;i<N;i++){const amount=Math.max(0,m[i]-.45)*strength*.55;m[i]-=amount;manualMass+=amount}
      paintCap(0,true);report(shakeIssued,0,0);

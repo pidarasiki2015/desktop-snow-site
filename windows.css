@@ -159,7 +159,12 @@
 .enhanced .switch{position:relative}
 .enhanced .switch [role=tab][aria-selected=true]{color:var(--ink)}
 .shot-indicator{position:absolute;bottom:-1px;left:0;height:2px;background:var(--ink);pointer-events:none;transition:translate 175ms cubic-bezier(.18,.8,.28,1),width 175ms cubic-bezier(.18,.8,.28,1)}
-.enhanced #shots{position:relative;aspect-ratio:977/725}
+.enhanced #shots{position:relative;aspect-ratio:976/690}
 .enhanced #shots .shot{position:absolute;inset:0}
 .enhanced #shots .shot img{height:100%;object-fit:contain;object-position:center}
 @media(prefers-reduced-motion:reduce){.shot-indicator{transition:none}}
+
+.enhanced #shots .shot{aspect-ratio:auto}
+.enhanced #shots [data-front]{z-index:1}
+.enhanced .switch [role=tab]:focus:not(:focus-visible){outline:none}
+.enhanced .switch [role=tab]:focus-visible{outline:2px solid #285b87;outline-offset:-3px;border-radius:4px}

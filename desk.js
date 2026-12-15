@@ -1,4 +1,4 @@
-/* WindowDesk 07: window controls and hitless drag handoff. */
+/* WindowDesk 11: window controls and hitless drag handoff. */
 (() => {
  'use strict';
  const $ = q => document.querySelector(q);
@@ -225,30 +225,57 @@
  updateIntensity(true);
  const buttons=[...document.querySelectorAll('[data-shot]')];
  const shots=[...document.querySelectorAll('.shot')];
- const tabs=$('.switch'),indicator=document.createElement('span');
+ const tabs=$('.switch'),gallery=$('#shots'),indicator=document.createElement('span');
  tabs.setAttribute('role','tablist');
  indicator.className='shot-indicator';indicator.setAttribute('aria-hidden','true');tabs.append(indicator);
- let selected=null;
+ let selected=null,stable=null,prepared=null,fading=false,galleryRequest=0;
  function underline(){
    const btn=buttons.find(b=>b.dataset.shot===selected);
    indicator.style.translate=btn.offsetLeft+'px 0';
    indicator.style.width=btn.offsetWidth+'px';
  }
+ function presentShot(){
+   if(fading||!prepared||prepared.id!=='shot-'+selected)return;
+   const incoming=prepared;
+   if(incoming===stable){gallery.removeAttribute('aria-busy');return;}
+   if(!stable){
+     stable=incoming;incoming.hidden=false;
+     shots.forEach(el=>{if(el!==incoming)el.hidden=true});
+     gallery.removeAttribute('aria-busy');return;
+   }
+   const outgoing=stable;fading=true;
+   // Keep the previous settings page 100% opaque under the decoded next one.
+   // Only the top layer fades; two simultaneously transparent layers flash white.
+   incoming.hidden=false;incoming.dataset.front='';
+   motion(incoming,[{opacity:0},{opacity:1}],145,()=>{
+     outgoing.hidden=true;delete incoming.dataset.front;
+     stable=incoming;fading=false;presentShot();
+   });
+ }
  function select(name){
    if(name===selected)return;
-   const previous=selected;selected=name;
+   const prev=selected;selected=name;
+   const request=++galleryRequest,next=$('#shot-'+name),image=next.querySelector('img');
    for(const el of shots){
-     const active=el.id==='shot-'+name,left=el.id==='shot-'+previous;
-     stopMotion(el);el.inert=!active;el.setAttribute('aria-hidden',String(!active));
-     if(active){el.hidden=false;motion(el,[{opacity:previous ? .12 : 1},{opacity:1}],190)}
-     else if(left&&!el.hidden)motion(el,[{opacity:1},{opacity:0}],140,()=>{el.hidden=true});
-     else el.hidden=true;
+     const active=el===next;
+     el.inert=!active;el.setAttribute('aria-hidden',String(!active));
    }
    buttons.forEach(btn=>{
      const active=btn.dataset.shot===name;
      btn.setAttribute('aria-selected',String(active));btn.tabIndex=active?0:-1;
    });
    underline();
+   if(!prev){
+     prepared=next;presentShot();return;
+   }
+   gallery.setAttribute('aria-busy','true');
+   // Rapid retargets leave the current fully covered transition intact and
+   // supersede the pending request. There is never more than one fading layer.
+   const ready=()=>{if(galleryRequest===request){prepared=next;presentShot();}};
+   const fail=()=>{if(galleryRequest===request&&stable){const fallback=stable.id.slice(5);if(fallback!==selected)select(fallback);else gallery.removeAttribute('aria-busy');}};
+   if(image.decode)image.decode().then(ready,fail);
+   else if(image.complete&&image.naturalWidth)ready();
+   else{image.addEventListener('load',ready,{once:true});image.addEventListener('error',fail,{once:true});}
  }
  buttons.forEach(btn=>{
    const name=btn.dataset.shot,id='tab-'+name;btn.id=id;
@@ -264,7 +291,9 @@
  select('snow');new ResizeObserver(underline).observe(tabs);
  const viewer=$('#viewer'),media=$('.media'),caption=$('#viewer-name');
  function openShot(){
-   const img=$('#shot-'+selected+' img');
+   const shot=prepared?.id==='shot-'+selected?prepared:stable;
+   const img=shot?.querySelector('img');
+   if(!img)return;
    caption.textContent=img.alt;media.replaceChildren(img.cloneNode());viewer.showModal();
  }
  $('#shots').addEventListener('click',e=>{if(e.target.closest('img'))openShot()});
