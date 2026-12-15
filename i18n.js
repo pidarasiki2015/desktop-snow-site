@@ -5,76 +5,71 @@ const DesktopSnowI18n = (() => {
   const languages = ['en', 'ua', 'ru'];
   const locales = { en: 'en', ua: 'uk', ru: 'ru' };
   const copy = {
-    'page.title': ["Desktop Snow | Snow on your Windows desktop", "Desktop Snow | Сніг на робочому столі Windows", "Desktop Snow | Снег на рабочем столе Windows"],
-    'page.description': ["Desktop Snow adds snowfall to Windows 10 and 11. Snow settles on your windows and taskbar, where you can roll it into snowballs.", "Desktop Snow додає снігопад у Windows 10 та 11. Сніг осідає на вікнах і панелі завдань, де з нього можна ліпити сніжки.", "Desktop Snow добавляет снегопад в Windows 10 и 11. Снег оседает на окнах и панели задач, где из него можно лепить снежки."],
-    'page.socialDescription': ["Shake snow off a window, build a snowman, or call a tiny plow to clear your taskbar.", "Струсіть сніг із вікна, зберіть сніговика або викличте маленький снігоприбирач на панель завдань.", "Стряхните снег с окна, соберите снеговика или вызовите маленький снегоуборщик на панель задач."],
-    'nav.skip': ["Skip to features", "Перейти до можливостей", "Перейти к возможностям"],
-    'nav.home': ['Desktop Snow home', 'Головна сторінка Desktop Snow', 'Главная страница Desktop Snow'],
-    'nav.main': ['Main navigation', 'Основна навігація', 'Основная навигация'],
-    'nav.features': ['Features', 'Можливості', 'Возможности'],
-    'nav.demo': ['Demo', 'Демо', 'Демо'],
-    'nav.faq': ['FAQ', 'Запитання', 'Вопросы'],
-    'nav.download': ['Download', 'Завантажити', 'Скачать'],
-    'nav.language': ['Language', 'Мова', 'Язык'],
-    'hero.platform': ["For Windows 10 and 11", "Для Windows 10 та 11", "Для Windows 10 и 11"],
-    'hero.title': ["Let it snow on your desktop", "Живий сніг на робочому столі", "Живой снег на рабочем столе"],
-    'hero.lead': ["Snow piles up on open windows and your taskbar. Shake a window to clear it off, roll snowballs, or build a snowman. Fullscreen games pause it automatically.", "Кучугури ростуть прямо на вікнах і панелі завдань. Струсіть вікно, щоб скинути сніг, зліпіть сніжку або зберіть сніговика. У повноекранних іграх програма сама стає на паузу.", "Сугробы растут прямо на окнах и панели задач. Встряхните окно, чтобы стряхнуть снег, слепите снежок или соберите снеговика. В полноэкранных играх программа сама ставится на паузу."],
-    'hero.explore': ["See features", "Можливості", "Возможности"],
-    'scene.controls': ['Snow scene controls', 'Керування сніговою сценою', 'Управление снежной сценой'],
-    'scene.reset': ['Reset snow', 'Скинути сніг', 'Сбросить снег'],
-    'scene.blizzard': ['Blizzard', 'Хуртовина', 'Метель'],
-    'features.eyebrow': ["Features", "Можливості", "Возможности"],
-    'features.title': ["What you can do with the snow", "Що можна робити зі снігом", "Что можно делать со снегом"],
-    'features.lead': ["Leave the snow falling while you work, or move a window to see it tumble.", "Хай сніг падає, поки ви працюєте. Або посуньте вікно й подивіться, як він посиплеться вниз.", "Пусть снег идёт, пока вы работаете. Или сдвиньте окно и посмотрите, как он посыплется вниз."],
-    'features.drifts.title': ["Drifts on windows and the taskbar", "Кучугури на вікнах і панелі завдань", "Сугробы на окнах и панели задач"],
-    'features.drifts.body': ["Snow collects on the taskbar and the tops of open windows. Move or shake a window to send its drift tumbling.", "Сніг збирається на панелі завдань і верхніх краях вікон. Посуньте чи струсіть вікно, і кучугура посиплеться вниз.", "Снег собирается на панели задач и верхних краях окон. Сдвиньте или встряхните окно, и сугроб посыплется вниз."],
-    'features.snowmen.title': ["Roll a snowball", "Зліпіть сніжку", "Слепите снежок"],
-    'features.snowmen.body': ["Hold the mouse button on a drift to roll a snowball. Throw it at a window or across the screen: it dents drifts and scatters flakes. Stack three balls to build a snowman you can throw, too.", "Затисніть кнопку миші на кучугурі й зліпіть сніжку. Киньте її у вікно чи через екран: від удару лишиться вм’ятина й розлетиться сніг. Складіть три кулі одну на одну, щоб зліпити сніговика. Його теж можна кинути.", "Зажмите кнопку мыши на сугробе и слепите снежок. Бросьте его в окно или через экран: от удара останется вмятина и разлетится снег. Поставьте три шара друг на друга, чтобы собрать снеговика. Его тоже можно бросить."],
-    'features.plow.title': ["A plow for your taskbar", "Снігоприбирач на панелі завдань", "Снегоуборщик на панели задач"],
-    'features.plow.body': ["Call the plow from the tray menu or let it come out on its own. It clears the taskbar and knocks snowmen over. They rebuild where they fell.", "Викличте снігоприбирач із меню біля годинника або зачекайте, поки він виїде сам. Він розчистить панель завдань і зіб’є сніговиків. Вони відновляться на місці.", "Вызовите снегоуборщик из меню возле часов или дождитесь, пока он выедет сам. Он расчистит панель задач и собьёт снеговиков. Они восстановятся на месте."],
-    'features.decor.title': ["Garlands, trees and gifts", "Гірлянди, ялинки й подарунки", "Гирлянды, ёлки и подарки"],
-    'features.decor.body': ["Hang a garland or set out a tree and gifts. Change their colors and sizes right on the desktop and see the result as you adjust them.", "Повісьте гірлянду або поставте ялинку з подарунками. Колір і розмір прикрас можна змінювати просто на робочому столі й одразу бачити результат.", "Повесьте гирлянду или поставьте ёлку с подарками. Меняйте цвет и размер украшений прямо на рабочем столе: результат виден сразу."],
-    'features.native.title': ["Pauses in fullscreen", "Пауза в повноекранному режимі", "Пауза в полноэкранном режиме"],
-    'features.native.body': ["Desktop Snow is written in C++20 and draws with Direct2D, without Electron. When a game or video goes fullscreen, the overlay hides and stops drawing until you come back.", "Desktop Snow написано на C++20 із Direct2D, без Electron. Коли гра чи відео переходить у повноекранний режим, застосунок ховається й перестає малювати сніг.", "Desktop Snow написан на C++20 и рисует снег через Direct2D, без Electron. Когда игра или видео разворачивается на весь экран, оверлей скрывается и перестаёт рисовать снег."],
-    'features.install.title': ["Setup or portable", "Встановлення або портативний запуск", "Установщик или портативный запуск"],
-    'features.install.body': ["Use Setup and choose whether to start with Windows, or unzip the portable build and run START.cmd. The updater checks the download’s SHA-256 before installing it.", "Можна встановити програму й увімкнути запуск разом із Windows або розпакувати ZIP і запустити START.cmd. Перед встановленням оновлення програма звіряє SHA-256 файлу.", "Установите программу с запуском вместе с Windows или распакуйте ZIP и запустите START.cmd. Перед установкой обновления программа сверяет SHA-256 файла."],
-    'features.settings': ["Desktop Snow settings", "Налаштування Desktop Snow", "Настройки Desktop Snow"],
-    'features.alt': ["The decorations tab in Desktop Snow settings, with tools for placing and recoloring decorations", "Вкладка прикрас у налаштуваннях Desktop Snow з інструментами розміщення й заміни кольору", "Вкладка украшений в настройках Desktop Snow с инструментами размещения и смены цвета"],
-    'features.caption': ["The Decorations tab in Desktop Snow", "Вкладка прикрас у Desktop Snow", "Вкладка украшений в Desktop Snow"],
-    'demo.eyebrow': ["Settings", "Налаштування", "Настройки"],
-    'demo.title': ["Choose how much snow falls", "Скільки снігу падатиме", "Сколько снега будет падать"],
-    'demo.lead': ["Adjust how hard it snows, how deep the drifts get and whether the cursor pushes flakes aside.", "Налаштуйте силу снігопаду, висоту кучугур і те, чи розлітатимуться сніжинки від курсора.", "Настройте силу снегопада, высоту сугробов и то, будут ли снежинки разлетаться от курсора."],
-    'demo.alt': ["Desktop Snow settings with sliders for snowfall and snow buildup", "Налаштування Desktop Snow з повзунками снігопаду й накопичення снігу", "Настройки Desktop Snow с ползунками снегопада и накопления снега"],
-    'demo.caption': ["The settings window. A video isn’t up yet.", "Вікно налаштувань. Відео поки немає.", "Окно настроек. Видео пока нет."],
-    'faq.eyebrow': ["Before downloading", "Перед завантаженням", "Перед скачиванием"],
-    'faq.title': ["Common questions", "Поширені запитання", "Частые вопросы"],
-    'faq.lead': ["Desktop Snow doesn’t send telemetry. The source and downloads are public on GitHub.", "Desktop Snow не надсилає телеметрію. Вихідний код і файли для завантаження відкриті на GitHub.", "Desktop Snow не отправляет телеметрию. Исходный код и файлы для скачивания открыты на GitHub."],
-    'faq.source': ["View source code", "Відкрити вихідний код", "Открыть исходный код"],
-    'faq.fullscreen.question': ["Will the snow cover my game or video?", "Чи буде видно сніг поверх гри або відео?", "Будет ли снег поверх игры или видео?"],
-    'faq.fullscreen.answer': ["No. The overlay hides and stops drawing when a game or video goes fullscreen. Snow starts falling again when you leave fullscreen.", "Ні. Коли гра чи відео переходить у повноекранний режим, оверлей ховається й перестає малювати сніг. Вийдіть із цього режиму, і сніг знову піде.", "Нет. Когда игра или видео переходит в полноэкранный режим, оверлей скрывается и перестаёт рисовать снег. Выйдите из этого режима, и снег снова пойдёт."],
-    'faq.hash.question': ["How can I check the file I downloaded?", "Як перевірити завантажений файл?", "Как проверить скачанный файл?"],
-    'faq.hash.answer': ["Compare the file’s SHA-256 checksum with the one on its GitHub release page. For automatic updates, Desktop Snow checks the downloaded file itself before installing it. It doesn’t send telemetry.", "Порівняйте SHA-256 файлу з контрольною сумою на сторінці релізу GitHub. Під час автооновлення Desktop Snow сам перевіряє завантажений файл перед встановленням. Телеметрію програма не надсилає.", "Сравните SHA-256 файла с контрольной суммой на странице релиза GitHub. При автообновлении Desktop Snow сам проверяет скачанный файл перед установкой. Телеметрию программа не отправляет."],
-    'faq.smartscreen.question': ["Why is Windows SmartScreen warning me?", "Чому Windows SmartScreen показує попередження?", "Почему Windows SmartScreen показывает предупреждение?"],
-    'faq.smartscreen.intro': ["SmartScreen may warn about a new .exe it hasn’t seen before. Check that you got it from our GitHub Releases page and that its SHA-256 matches. If you choose to run it after checking, select", "SmartScreen може попередити про новий .exe, якого ще не знає. Перевірте, що завантажили файл з офіційної сторінки релізів на GitHub і що його SHA-256 збігається. Якщо після цього вирішите запустити файл, натисніть", "SmartScreen может предупредить о новом .exe, с которым ещё не знаком. Проверьте, что скачали файл с официальной страницы релизов на GitHub и что его SHA-256 совпадает. Если после проверки решите запустить файл, нажмите"],
-    'faq.smartscreen.more': ["More info", "Докладніше", "Подробнее"],
-    'faq.smartscreen.then': [", then", ", потім", ", затем"],
-    'faq.smartscreen.run': ["Run anyway", "Усе одно запустити", "Выполнить в любом случае"],
-    'faq.smartscreen.end': ["if that button is available.", "якщо ця кнопка з’явиться.", "если эта кнопка появится."],
-    'faq.install.question': ["Which download should I use?", "Яку версію завантажити?", "Какую версию скачать?"],
-    'faq.install.answer': ["Use Setup if you want Desktop Snow installed for your Windows account, with an option to start it when you sign in. For portable use, unzip the archive into its own folder and run START.cmd.", "Виберіть Setup, якщо хочете встановити Desktop Snow для свого облікового запису й мати змогу запускати його разом із Windows. Для запуску без встановлення розпакуйте архів в окрему папку й відкрийте START.cmd.", "Выберите Setup, если хотите установить Desktop Snow для своей учётной записи и включать запуск вместе с Windows. Чтобы запустить программу без установки, распакуйте архив в отдельную папку и откройте START.cmd."],
-    'downloads.platform': ['Windows 10 (2004+) and 11 · x64', 'Windows 10 (2004+) і 11 · x64', 'Windows 10 (2004+) и 11 · x64'],
-    'downloads.title': ['Download Desktop Snow', 'Завантажити Desktop Snow', 'Скачать Desktop Snow'],
-    'downloads.direct': ['Download for Windows', 'Завантажити для Windows', 'Скачать для Windows'],
-    'downloads.fallback': ['View Windows downloads', 'Переглянути завантаження для Windows', 'К загрузкам для Windows'],
-    'downloads.portable': ["Portable ZIP", "Portable ZIP", "Portable ZIP"],
-    'downloads.index': ['GitHub Releases', 'Релізи на GitHub', 'Релизы на GitHub'],
-    'downloads.zip': ['ZIP', 'ZIP', 'ZIP'],
-    'units.b': ['B', 'Б', 'Б'],
-    'units.kb': ['KB', 'КБ', 'КБ'],
-    'units.mb': ['MB', 'МБ', 'МБ'],
-    'footer.links': ["Desktop Snow links", "Посилання Desktop Snow", "Ссылки Desktop Snow"],
-    'footer.support': ["Support on Ko-fi", "Підтримати на Ko-fi", "Поддержать на Ko-fi"],
-    'footer.supportStatus': ["Link not available yet", "Посилання ще немає", "Ссылки пока нет"]
+    "tray.start": ["Start","Пуск","Пуск"],
+    "tray.search": ["Search","Пошук","Поиск"],
+    "tray.query": ["Search this page","Пошук на сторінці","Поиск по странице"],
+    "tray.menu": ["Desktop Snow menu","Меню Desktop Snow","Меню Desktop Snow"],
+    "tray.shortcuts": ["Shortcuts","Ярлики","Ярлыки"],
+    "tray.none": ["No matching shortcuts","Ярликів не знайдено","Ярлыки не найдены"],
+    "tray.settings": ["Snow options","Налаштування снігу","Настройки снега"],
+    "tray.snow": ["Snowfall","Снігопад","Снегопад"],
+
+    "downloads.direct": ['Download for Windows', 'Завантажити для Windows', 'Скачать для Windows'],
+    "downloads.index": ['GitHub Releases', 'Релізи на GitHub', 'Релизы на GitHub'],
+    "downloads.zip": ['ZIP', 'ZIP', 'ZIP'],
+    "faq.hash.question": ["How do I verify my download?", "Як перевірити завантажений файл?", "Как проверить скачанный файл?"],
+    "hero.line1": ["Let it snow.", "Хай іде сніг.", "Пусть идёт снег."],
+    "nav.language": ['Language', 'Мова', 'Язык'],
+    "nav.main": ['Main navigation', 'Основна навігація', 'Основная навигация'],
+    "settings.decor": ["Decorations", "Прикраси", "Украшения"],
+    "settings.decorAlt": ["Actual Desktop Snow decoration settings", "Налаштування прикрас у Desktop Snow", "Настройки украшений в Desktop Snow"],
+    "settings.snow": ["Snowfall", "Снігопад", "Снегопад"],
+    "settings.snowAlt": ["Actual Desktop Snow settings with sliders for snowfall and snow buildup", "Налаштування Desktop Snow із повзунками снігопаду й висоти кучугур", "Настройки Desktop Snow с ползунками снегопада и высоты сугробов"],
+    "settings.switch": ["Settings screenshots", "Скриншоти налаштувань", "Скриншоты настроек"],
+    "units.b": ['B', 'Б', 'Б'],
+    "units.kb": ['KB', 'КБ', 'КБ'],
+    "units.mb": ['MB', 'МБ', 'МБ'],
+    "page.title": ["Desktop Snow · WindowDesk 04","Desktop Snow · WindowDesk 04","Desktop Snow · WindowDesk 04"],
+    "hero.lead": ["Snow piles up on your windows and taskbar. Give a window a shake to send it flying.","Сніг лягає на вікна й панель завдань. Струси вікно, і сніг посиплеться вниз.","Снег ложится на окна и панель задач. Встряхни окно, и сугроб осыплется."],
+    "hero.platform": ["Free · Windows 10 & 11, x64","Безкоштовно · Windows 10 і 11, x64","Бесплатно · Windows 10 и 11, x64"],
+    "demo.label": ["Interactive demo","Інтерактивне демо","Интерактивное демо"],
+    "demo.shake": ["Shake the window","Струси вікно","Встряхни окно"],
+    "demo.hint": ["Drag the title bar, or press to shake.","Потягни за заголовок або натисни, щоб струсити вікно.","Потяни за заголовок или нажми, чтобы встряхнуть окно."],
+    "demo.min": ["Roll up the window","Згорнути до заголовка","Свернуть до заголовка"],
+    "demo.taskMin": ["Minimize Desktop Snow","Згорнути Desktop Snow","Свернуть Desktop Snow"],
+    "demo.open": ["Open Desktop Snow","Відкрити Desktop Snow","Открыть Desktop Snow"],
+    "demo.max": ["Enlarge the window","Збільшити вікно","Увеличить окно"],
+    "demo.restore": ["Restore the window","Відновити вікно","Восстановить окно"],
+    "demo.close": ["Close","Закрити","Закрыть"],
+    "demo.phase0": ["Snow on the window","Сніг на вікні","Снег на окне"],
+    "demo.phase1": ["Snow is falling off the window","Сніг сиплеться з вікна","Снег осыпается с окна"],
+    "demo.phase2": ["Snow on the taskbar","Сніг на панелі завдань","Снег на панели задач"],
+    "demo.videoStatus": ["Desktop Snow recording","Відео з Desktop Snow","Запись Desktop Snow"],
+    "demo.videoError": ["The recording is unavailable. Close to return to the demo.","Запис недоступний. Закрий це вікно, щоб повернутися до демо.","Запись недоступна. Закрой это окно, чтобы вернуться к демо."],
+    "demo.watch": ["Watch the recording","Переглянути запис","Посмотреть запись"],
+    "nav.skip": ["Skip to features","Перейти до можливостей","Перейти к возможностям"],
+    "nav.features": ["Features","Можливості","Возможности"],
+    "nav.faq": ["Questions","Запитання","Вопросы"],
+    "features.title": ["From the system tray","Усе під сніжинкою","Всё под снежинкой"],
+    "features.lead": ["Open the snowflake in the tray to change the wind, flake size and depth of the snow.","Натисни на сніжинку біля годинника Windows. Тут можна змінити силу вітру, розмір сніжинок і висоту кучугур.","Нажми на снежинку рядом с часами Windows. Там можно изменить силу ветра, размер снежинок и высоту сугробов."],
+    "snowman.body": ["Stack three snowballs to build a snowman that rides on your window.","Склади три сніжки одна на одну. Сніговик їздитиме разом із вікном.","Поставь три снежка друг на друга. Снеговик будет кататься вместе с окном."],
+    "plow.body": ["Send a tiny snowplow along the taskbar.","Запусти снігоприбирач, щоб розчистити панель завдань.","Запусти снегоуборщик, чтобы расчистить панель задач."],
+    "decor.body": ["Add trees, garlands and presents anywhere on your desktop.","Постав ялинку, розвісь гірлянди й розклади подарунки на робочому столі.","Поставь ёлку, развесь гирлянды и разложи подарки на рабочем столе."],
+    "keys.snow": ["Snow on/off","Увімкнути або вимкнути сніг","Включить или выключить снег"],
+    "keys.decor": ["Decorate","Режим прикрашання","Режим украшения"],
+    "settings.general": ["General","Загальні","Общие"],
+    "settings.generalAlt": ["Desktop Snow: general settings","Загальні налаштування Desktop Snow","Общие настройки Desktop Snow"],
+    "settings.expand": ["View screenshot","Збільшити скриншот","Увеличить скриншот"],
+    "faq.title": ["Questions","Запитання","Вопросы"],
+    "faq.platform.question": ["Which versions of Windows work?","Які версії Windows підходять?","Какие версии Windows подходят?"],
+    "faq.platform.answer": ["Windows 10 version 2004 or later and Windows 11, x64.","Windows 10 від версії 2004 та Windows 11, x64.","Windows 10 начиная с версии 2004 и Windows 11, x64."],
+    "faq.install.question": ["Setup or Portable?","Що обрати: Setup чи Portable?","Что выбрать: Setup или Portable?"],
+    "faq.install.answer": ["Setup installs for your account without admin rights. For Portable, extract the entire ZIP and run DesktopSnow.exe from that folder. Keep the launcher files with it.","Setup встановлює програму для твого облікового запису без прав адміністратора. Для Portable розпакуй весь ZIP і відкрий DesktopSnow.exe з цієї папки. Залиш поруч файли запуску.","Setup установит программу для твоей учётной записи без прав администратора. Для Portable распакуй весь ZIP и открой DesktopSnow.exe из этой папки. Оставь рядом файлы запуска."],
+    "faq.fullscreen.question": ["What happens in fullscreen?","А якщо розгорнути гру на весь екран?","А если развернуть игру на весь экран?"],
+    "faq.fullscreen.answer": ["By default, the snow pauses and disappears on the fullscreen monitor. It returns when you exit fullscreen.","За замовчуванням під час повноекранної гри чи відео сніг на цьому моніторі зникає. Після виходу з повноекранного режиму він повертається.","По умолчанию в полноэкранной игре или видео снег на этом мониторе исчезает. Когда выйдешь из полноэкранного режима, он вернётся."],
+    "faq.hash.answer": ["Compare the SHA-256 hash of your file with the checksum listed on the release page.","Звір SHA-256 свого файлу з контрольною сумою на сторінці релізу.","Сравни SHA-256 своего файла с контрольной суммой на странице релиза."],
+    "faq.source": ["Source on GitHub","Вихідний код на GitHub","Исходный код на GitHub"],
+    "downloads.fallback": ["View Windows downloads","Переглянути завантаження для Windows","К загрузкам для Windows"]
   };
 
   let language = 'en';
@@ -83,8 +78,9 @@ const DesktopSnowI18n = (() => {
 
   function apply() {
     document.documentElement.lang = locale();
+    document.title = t("page.title");
     document.querySelectorAll('[data-i18n]').forEach(el => { el.textContent = t(el.dataset.i18n); });
-    for (const attr of ['alt', 'aria-label', 'title', 'content']) {
+    for (const attr of ['alt', 'aria-label', 'title', 'content', 'placeholder']) {
       const marker = 'data-i18n-' + attr;
       document.querySelectorAll('[' + marker + ']').forEach(el => el.setAttribute(attr, t(el.getAttribute(marker))));
     }
@@ -94,6 +90,10 @@ const DesktopSnowI18n = (() => {
   }
 
   function init(onChange) {
+    if (typeof navigator !== 'undefined') {
+      const native = navigator.language?.toLowerCase().split('-')[0];
+      if (native === 'ru' || native === 'uk') language = native === 'uk' ? 'ua' : 'ru';
+    }
     try {
       const saved = localStorage.getItem('ds_lang');
       if (languages.includes(saved)) language = saved;
@@ -111,3 +111,4 @@ const DesktopSnowI18n = (() => {
 
   return { t, locale, init, english: Object.fromEntries(Object.entries(copy).map(([key, row]) => [key, row[0]])) };
 })();
+
