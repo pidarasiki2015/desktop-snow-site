@@ -96,6 +96,10 @@ const DesktopSnowI18n = (() => {
       const marker = 'data-i18n-' + attr;
       document.querySelectorAll('[' + marker + ']').forEach(el => el.setAttribute(attr, t(el.getAttribute(marker))));
     }
+    document.querySelectorAll('img[data-settings-shot]').forEach(img => {
+      const source = img.getAttribute('data-src-' + language);
+      if (source && img.getAttribute('src') !== source) img.setAttribute('src', source);
+    });
     document.querySelectorAll('[data-setlang]').forEach(
       button => button.setAttribute('aria-pressed', String(button.dataset.setlang === language))
     );
