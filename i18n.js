@@ -36,7 +36,7 @@ const DesktopSnowI18n = (() => {
     "units.b": ['B', 'Б', 'Б'],
     "units.kb": ['KB', 'КБ', 'КБ'],
     "units.mb": ['MB', 'МБ', 'МБ'],
-    "page.title": ["Desktop Snow · WindowDesk 08","Desktop Snow · WindowDesk 08","Desktop Snow · WindowDesk 08"],
+    "page.title": ["Desktop Snow · WindowDesk 09","Desktop Snow · WindowDesk 09","Desktop Snow · WindowDesk 09"],
     "hero.lead": ["Snow piles up on your windows and taskbar. Give a window a shake to send it flying.","Сніг лягає на вікна й панель завдань. Струси вікно, і сніг посиплеться вниз.","Снег ложится на окна и панель задач. Встряхни окно, и сугроб осыплется."],
     "hero.platform": ["Free · Windows 10 & 11, x64","Безкоштовно · Windows 10 і 11, x64","Бесплатно · Windows 10 и 11, x64"],
     "demo.label": ["Interactive demo","Інтерактивне демо","Интерактивное демо"],
