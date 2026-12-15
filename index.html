@@ -5,13 +5,13 @@
  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
  <meta name="theme-color" content="#1d3148">
  <meta name="description" data-i18n-content="hero.lead" content="Snow piles up on your windows and taskbar. Give a window a shake to send it flying.">
- <title>Desktop Snow · WindowDesk 04</title>
+ <title>Desktop Snow · WindowDesk 05</title>
  <link rel="icon" href="favicon.ico">
  <link rel="stylesheet" href="style.css?v=04">
- <link rel="stylesheet" href="windows.css?v=04">
- <script defer src="i18n.js?v=04"></script>
+ <link rel="stylesheet" href="windows.css?v=05">
+ <script defer src="i18n.js?v=05"></script>
  <script defer src="app.js?v=04"></script>
- <script defer src="snow.js?v=04"></script>
+ <script defer src="snow.js?v=05"></script>
  <script defer src="desk.js?v=04"></script>
 </head>
 <body>
@@ -67,12 +67,13 @@
       </div>
       <div class="meta"><span data-i18n="hero.platform">Free · Windows 10 &amp; 11, x64</span><span data-release-meta hidden></span></div>
       <div class="demo-actions" hidden>
-       <span data-i18n="demo.label">Interactive demo</span><span aria-hidden="true">·</span><button type="button" id="inline-shake" data-i18n="demo.shake">Shake the window</button>
+       <span data-i18n="demo.label">Interactive demo</span><span aria-hidden="true">·</span><button type="button" id="inline-shake" data-i18n="demo.shake">Shake the window</button><span class="sweep-tip" aria-hidden="true">·</span><span class="sweep-tip" data-i18n="demo.sweep">Brush the snow off with your cursor</span>
       </div>
      </div>
     </article>
    </div>
    <canvas id="scene-snow" aria-hidden="true" hidden></canvas>
+   <div id="snow-crystals" aria-hidden="true" hidden></div>
    <div class="ground" aria-hidden="true"><img src="assets/sill.svg" alt=""><img class="pile" src="assets/ridge.svg" alt=""></div>
    <span id="demo-status" class="sr" role="status" data-i18n="demo.phase0">Snow on the window</span>
    <span id="hint" class="sr" data-i18n="demo.hint">Drag the title bar, or press to shake.</span>
@@ -157,7 +158,7 @@
  <a href="#demo" class="back"><svg class="i" aria-hidden="true"><use href="#flake"/></svg>Desktop Snow <svg class="i small" aria-hidden="true"><use href="#down"/></svg></a>
  <a href="https://github.com/pusdy40k1337/desktop-snow" data-i18n="faq.source">Source on GitHub</a>
  <a href="https://github.com/pusdy40k1337/desktop-snow/releases" data-release-index data-i18n="downloads.index">GitHub Releases</a>
- <small>WindowDesk 04</small>
+ <small>WindowDesk 05</small>
 </footer>
 <dialog id="viewer" aria-labelledby="viewer-name"><div class="head"><span id="viewer-name"></span><button type="button" id="dismiss" data-i18n-aria-label="demo.close"><svg class="i" aria-hidden="true"><use href="#exit"/></svg></button></div><div class="media"></div></dialog>
 </body>

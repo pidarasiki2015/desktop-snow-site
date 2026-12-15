@@ -1,4 +1,4 @@
-/* WindowDesk 04 · Canvas 2D. Classic Desktop Snow powder and rounded snow ledges. */
+/* WindowDesk 05 · Canvas 2D. Classic Desktop Snow powder and rounded snow ledges. */
 'use strict';
 window.createDeskSnow=({desktop,panel,win,clock})=>{
  const cap=document.getElementById('window-snow'),scene=document.getElementById('scene-snow');
@@ -8,12 +8,12 @@ window.createDeskSnow=({desktop,panel,win,clock})=>{
  const reduced=matchMedia('(prefers-reduced-motion: reduce)'),mobile=matchMedia('(max-width:740px)');
  const clamp=(n,a,b)=>Math.max(a,Math.min(b,n)),mix=(a,b,x)=>a+(b-a)*x;
  const rand=(a,b)=>mix(a,b,Math.random()), smooth=x=>x*x*(3-2*x);
- const N=72,F=100,STEP=1/120, BEAT=1000/60, CAPTOP=34,CAPHEIGHT=49,BLEED=4,R=8;
+ const N=72,F=100,STEP=1/120, BEAT=1000/60, CAPTOP=37,CAPHEIGHT=52,BLEED=4,R=8;
  const m=new Float32Array(N),vis=new Float32Array(N),profile=new Float32Array(N),foot=new Float32Array(N);
  const floor=Float32Array.from({length:F},(_,i)=>1.1+Math.sin(i*.44)*.56+Math.cos(i*.16)*.31);
  const layers=[.31,.51,.72,.87],stride=40;
- let W=0,H=0, ratio=1, capR=1,edgeR=1,shades,floorShade, count=0,level=0;
- let X=0,Y=0,originX=0,originY=0,width=0,height=0,hasWindow=true;
+ let W=0,H=0, ratio=1, capR=1,edgeR=1,shades,floorShade, count=0,level=0, contactBrush,granuleBrush;
+ let X=0,Y=0,originX=0,originY=0,width=0,height=0,hasWindow=true,pageX=0,pageY=0;
  let oldX=0,oldY=0,wx=0,wy=0,lag=0,next=0,last=0,sim=0,id=0,reflow=0;
  let shakeStarted=-1,arm=0,shakeIssued=0,gesture=null,lastShed=-100;
  let settling=0,lastCap=-100,lastFloor=-100,capDirty=true, floorDirty=true;
@@ -23,6 +23,11 @@ window.createDeskSnow=({desktop,panel,win,clock})=>{
  const limit=72, ambient=Array.from({length:184},()=>({x:0,y:0,ox:0,oy:0,z:0,s:0,v:0,dx:0,a:0,rate:0}));
  const loose=Array.from({length:limit},()=>({x:0,y:0,ox:0,oy:0,s:0,vx:0,vy:0,g:0,age:0,end:0,kind:0,tex:0,volume:0,lip:0,side:0,broke:false}));
  let nl=0;
+ const flakesLayer=desktop.querySelector('#snow-crystals');
+ const brushFrame=new Float32Array(N),brushInput=new Float32Array(24*4);
+ let qStart=0,qEnd=0,px=0,py=0,pt=-100,swept=0,cursorMass=0,cursorShots=0,lastSweep=-1000;
+ let slideStarted=0,detaches=0,tracks=false,traceX=0,traceY=0,traceV=0;
+
  const probe=typeof window.__deskSnowProbe==='function'?window.__deskSnowProbe:null;
  for(let i=0;i<N;i++){
    const u=i/(N-1);
@@ -54,6 +59,87 @@ window.createDeskSnow=({desktop,panel,win,clock})=>{
    for(let k=0;k<6;k++){const th=start+k*2.72;blob(x+Math.cos(th)*12,19+Math.sin(th)*9,1.1+(k%3)*.42,.53)}
  }
  blob(ORIGIN[12],20,18,.46);blob(ORIGIN[13],20,16,.65);
+
+ // Pre-rasterize native-size (up to 2.5x DPR on the local ledge) translucent snow grains.
+ const grit=document.createElement('canvas');grit.width=304;grit.height=136;
+ const gc=grit.getContext('2d');gc.scale(2,2);
+ let seed=171423;
+ function grainRand(){seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed/4294967296}
+ for(let i=0;i<1040;i++){
+   const x=grainRand()*152,y=grainRand()*68,r=.17+grainRand()*.56;gc.beginPath();
+   gc.fillStyle=i%3===0?'rgba(115,147,173,.22)':i%4===0?'rgba(163,182,201,.20)':'rgba(255,255,255,.67)';
+   gc.ellipse(x,y,r,r*(.56+.38*grainRand()),grainRand()*6.283,0,6.283);gc.fill();
+ }
+ function icon(type){
+   const img=document.createElement('canvas');img.width=img.height=128;
+   const c=img.getContext('2d');c.translate(64,64);c.lineJoin='round';c.lineCap='round';
+   const add=path=>{
+     // Small neutral falloff: the branches remain legible on bright chrome without a blue rim.
+     c.strokeStyle='rgba(93,125,158,.30)';c.lineWidth=6.8;c.stroke(path);
+     c.strokeStyle='rgba(199,219,237,.52)';c.lineWidth=5;c.stroke(path);
+     c.strokeStyle='rgba(255,255,255,.95)';c.lineWidth=3.08;c.stroke(path);
+   };
+   const path=new Path2D(),point=(a,r)=>[Math.cos(a)*r,Math.sin(a)*r];
+   function link(ax,ay,bx,by){path.moveTo(ax,ay);path.lineTo(bx,by);}
+   for(let i=0;i<6;i++){
+     const a=i*Math.PI/3+type*.128, L=type===2?48:type===1?46:51;
+     const tip=point(a,L);link(0,0,...tip);
+     for(const sign of [-1,1]){
+       const fine=type===2?[.44,.69]:type===1?[.47,.74]:[.40,.67,.83];
+       for(let k=0;k<fine.length;k++){
+         const mid=point(a,L*fine[k]), branch=point(a+sign*(type===1?.70:.90),L*(k===0?.22:k===1?.265:.19));
+         link(...mid,mid[0]+branch[0],mid[1]+branch[1]);
+         if(type===0&&k===1){const twig=point(a+sign*.32,8.5);link(mid[0]+branch[0]*.58,mid[1]+branch[1]*.58,mid[0]+branch[0]*.58+twig[0],mid[1]+branch[1]*.58+twig[1]);}
+       }
+       if(type===1){const y=point(a,11),z=point(a+sign*.43,17.5),t=point(a,24);link(...y,...z);link(...z,...t);}
+       if(type===3){const z=point(a+sign*.27,L-7.5);link(...tip,...z);}
+     }
+     if(type===2){const k=point(a,12.6),z=point(a+Math.PI/3,12.6);link(...k,...z);}
+   }
+   add(path);return img.toDataURL('image/png');
+ }
+ const crystals=[], crystalSet=flakesLayer?[0,1,2,3].map(icon):[], crystalLimit=13;
+ if(flakesLayer)for(let i=0;i<crystalLimit;i++){
+   const el=document.createElement('img');el.alt='';el.draggable=false;el.decoding='sync';
+   el.src=crystalSet[i%crystalSet.length]; flakesLayer.append(el); crystals.push({el,x:0,y:0,ox:0,oy:0,s:0,p:0,op:0,spin:0,v:0,d:0,phase:0});
+ }
+ let crystalCount=0,crystalHits=0;
+ function seedCrystal(p,start){
+   p.x=p.ox=rand(9,W-9);p.y=p.oy=start?rand(5,Math.max(6,H-15)):rand(-150,-30);
+   p.p=p.op=rand(0,6.283);p.spin=rand(-.56,.56);p.v=rand(31,58);p.d=rand(-12,15);p.phase=rand(0,6.283);
+   p.s=rand(mobile.matches?13.6:16.0,mobile.matches?19.4:24.0);
+   p.el.style.width=p.s.toFixed(1)+'px';p.el.style.opacity=rand(.67,.95).toFixed(2);
+ }
+ function fitCrystals(){
+   const n=mobile.matches?6:(W>1000?13:10);
+   if(crystalCount!==n){
+     for(let i=0;i<crystals.length;i++){
+       crystals[i].el.hidden=i>=n;
+       if(i<n)seedCrystal(crystals[i],true);
+     }
+     crystalCount=n;
+   }
+ }
+ function stepCrystals(dt){
+   for(let i=0;i<crystalCount;i++){
+     const p=crystals[i];p.ox=p.x;p.oy=p.y;p.op=p.p;
+     p.x+=(wind*.55+p.d+Math.sin(p.phase+sim*1.38)*10)*dt;
+     p.y+=p.v*dt;p.p+=p.spin*dt;
+     if(hasWindow && p.x>=wx && p.x<=wx+width){
+       const u=(p.x-wx)/width,b=wy+lipAt(foot,u)-lipAt(m,u)-p.s*.25;
+       if(p.oy<b && p.y>=b){add(u,4.3);crystalHits++;seedCrystal(p,false);continue;}
+     }
+     if(p.y>H+19){land(p.x,.6);seedCrystal(p,false);}
+     else if(p.x<-25)p.x=p.ox=W+20;else if(p.x>W+25)p.x=p.ox=-20;
+   }
+ }
+ function paintCrystals(a,t){
+   const rx=originX+X+motion(t),ry=originY+Y;
+   for(let i=0;i<crystalCount;i++){
+     const p=crystals[i],x=mix(p.ox,p.x,a),y=mix(p.oy,p.y,a);
+     p.el.style.transform='translate3d('+(x-p.s*.5).toFixed(2)+'px,'+(y-p.s*.5).toFixed(2)+'px,0) rotate('+mix(p.op,p.p,a).toFixed(3)+'rad)';
+   }
+ }
  const shelf=document.createElement('canvas'),floorCtx=shelf.getContext('2d');
  const density=(z)=>z===0?rand(29,53):z===1?rand(47,82):z===2?rand(67,113):rand(83,132);
  function recycle(p,first=false){
@@ -69,10 +155,10 @@ window.createDeskSnow=({desktop,panel,win,clock})=>{
    const cw=Math.max(1,Math.round(W*ratio)),ch=Math.max(1,Math.round(H*ratio));
    if(scene.width!==cw||scene.height!==ch){scene.width=cw;scene.height=ch;rebuilds++}
    ctx.setTransform(cw/W,0,0,ch/H,0,0);ctx.imageSmoothingEnabled=true;
-   const n=clamp(Math.round(W*H/(mobile.matches?6700:7900)),mobile.matches?46:64,mobile.matches?78:168);
+   const n=clamp(Math.round(W*H/(mobile.matches?7000:8450)),mobile.matches?42:60,mobile.matches?72:154);
    const target=Math.round(n*(level===0?1:level===1?.83:.68));
    if(target>count)for(let i=count;i<target;i++)recycle(ambient[i],true);
-   count=target;
+   count=target;fitCrystals();
    edgeR=Math.min(devicePixelRatio||1,2);
    shelf.width=Math.max(1,Math.ceil(W*edgeR));shelf.height=Math.ceil(17*edgeR);
    floorCtx.setTransform(edgeR,0,0,edgeR,0,0);
@@ -86,22 +172,31 @@ window.createDeskSnow=({desktop,panel,win,clock})=>{
    reflow=0;
    const dw=desktop.clientWidth,dh=desktop.clientHeight;
    if(dw<1||dh<1)return;
+   const rect=desktop.getBoundingClientRect();pageX=rect.left+scrollX;pageY=rect.top+scrollY;
    if(dw!==W||dh!==H){W=dw;H=dh;sizeLayers()}
    hasWindow=!panel.hidden;
    if(!hasWindow)return;
    const old=width;
-   originX=panel.offsetLeft;originY=panel.offsetTop;
-   width=win.offsetWidth; height=win.offsetHeight;
+   const box=panel.getBoundingClientRect();
+   originX=box.left-rect.left-X;originY=box.top-rect.top-Y;
+   width=box.width; height=box.height;
    if(width!==old||!shades){
      capR=Math.min(devicePixelRatio||1,2.5);
      cap.width=Math.max(1,Math.round((width+2*BLEED)*capR));cap.height=Math.ceil(CAPHEIGHT*capR);
-     rim.setTransform(capR,0,0,capR,0,0);
+     // Mirror rounded device-pixel backing dimensions in CSS to avoid fractional scaling drift.
+     rim.setTransform(cap.width/(width+2*BLEED),0,0,cap.height/CAPHEIGHT,0,0);
+     rim.imageSmoothingEnabled=true;
+     contactBrush=rim.createLinearGradient(0,CAPTOP-.4,0,CAPTOP+7);
+     contactBrush.addColorStop(0,'rgba(93,115,138,.34)');contactBrush.addColorStop(.45,'rgba(124,146,169,.21)');contactBrush.addColorStop(1,'rgba(148,165,186,0)');
+     granuleBrush=rim.createPattern(grit,'repeat');
+     if(granuleBrush?.setTransform)granuleBrush.setTransform(new DOMMatrix().scale(.5));
+
      // Native fill shades from the live peak to the rounded window corner.
      // Cache the gradients once per resize, not as new canvas state during a shake.
      shades=Array.from({length:31},(_,k)=>{
        const d=Math.max(5,k),g=rim.createLinearGradient(0,CAPTOP-d,0,CAPTOP+4);
        g.addColorStop(0,'#fffefa');g.addColorStop(.39,'#fdfdff');
-       g.addColorStop(.69,'#f0f4fa');g.addColorStop(.88,'#dae4ed');g.addColorStop(1,'#d6e0eb');
+       g.addColorStop(.66,'#eef4fa');g.addColorStop(.90,'#d4e1ee');g.addColorStop(1,'#c8d7e4');
        return g;
      });
      const span=Math.max(1,width)/(N-1);
@@ -146,12 +241,64 @@ window.createDeskSnow=({desktop,panel,win,clock})=>{
    f.end=kind===2?rand(.35,.72):rand(1.3,2.72);f.volume=vol;f.lip=lip;f.side=side;
    return true;
  }
- function emitLip(positive, mass){
-   const side=positive?1:-1, i=positive?N-3:2; const x=wx+width*i/(N-1),y=wy+foot[i]-m[i];
-   // Slip towards the rounded shoulder before detaching. The fragment then breaks up.
-   spawn(x,y,clamp(3.4+mass*.46,3.5,8.1),side*rand(34,47),rand(-4,-1),1,mass*.72,side,rand(.15,.22));
-   spawn(x-side*2,y-1,rand(1.9,3.25),side*rand(24,46),rand(-10,-1),0,mass*.13,side,.13);
-   spawn(x,y,rand(12,18),side*rand(25,52),rand(-3,14),2,0,side,.12);
+ function emitLip(positive,mass){
+   const side=positive?1:-1,inset=clamp(width*.033,12,23),local=positive?width-inset:inset;
+   const y=wy+lipAt(foot,local/width)-lipAt(m,local/width);
+   if(spawn(wx+local,y,clamp(3.9+mass*.54,4.0,8.9),side*rand(29,48),rand(6,17),1,mass*.90,side,rand(.21,.36))){
+     const p=loose[nl-1];p.local=local;p.hasDetached=false;p.slideId=slides+1;
+     p.startY=y-wy;p.g=rand(250,410);
+     slideStarted=sim;traceX=p.x;traceY=p.y;traceV=0;tracks=true;
+   }
+ }
+ function enqueueBrush(e){
+   if(!active||e.buttons||e.pointerType!=='mouse'||!hasWindow){pt=-1000;return;}
+   const x=e.pageX-pageX,y=e.pageY-pageY,t=e.timeStamp,last=pt;
+   if(last>=0 && t-last<182 && (x-px)*(x-px)+(y-py)*(y-py)>4.41){
+     const min=Math.min(y,py),max=Math.max(y,py),left=Math.min(x,px),right=Math.max(x,px);
+     if(min<=wy+5&&max>=wy-37&&right>=wx-14&&left<=wx+width+14){
+       const k=qEnd*4;brushInput[k]=px;brushInput[k+1]=py;brushInput[k+2]=x;brushInput[k+3]=y;
+       qEnd=(qEnd+1)%24;if(qEnd===qStart)qStart=(qStart+1)%24;
+     }
+   }
+   px=x;py=y;pt=t;
+ }
+ desktop.addEventListener('pointermove',enqueueBrush,{passive:true});
+ desktop.addEventListener('pointerleave',()=>{pt=-1000},{passive:true});
+ desktop.addEventListener('pointerdown',()=>{pt=-1000;qStart=qEnd},{passive:true});
+ function sweepStep(){
+   if(qStart===qEnd||!observed||!hasWindow)return;
+   brushFrame.fill(0);let frames=0,fx=0,fy=0,dir=1;
+   while(qStart!==qEnd&&frames++<6){
+     const k=qStart*4,x0=brushInput[k],y0=brushInput[k+1],x1=brushInput[k+2],y1=brushInput[k+3];
+     qStart=(qStart+1)%24;const dx=x1-x0,dy=y1-y0,length2=dx*dx+dy*dy;
+     if(length2<=4.4)continue;
+     const speed=Math.sqrt(length2), radius=mobile.matches?10:12,force=clamp(.31+speed*.006,.31,.73);
+     const lo=clamp(Math.floor((Math.min(x0,x1)-wx-radius)/width*(N-1)),0,N-1);
+     const hi=clamp(Math.ceil((Math.max(x0,x1)-wx+radius)/width*(N-1)),0,N-1);
+     for(let i=lo;i<=hi;i++){
+       const x=wx+width*i/(N-1),y=wy+foot[i]-m[i]*.65-1.5;
+       const p=clamp(((x-x0)*dx+(y-y0)*dy)/length2,0,1),qx=x-x0-p*dx,qy=y-y0-p*dy;
+       const dyOutside=(y0+p*dy)-(wy+foot[i]);
+       if(dyOutside>3.3)continue; // Titlebar/system buttons keep their original behavior.
+       const r=Math.sqrt(qx*qx+qy*qy*1.6);
+       if(r<radius){brushFrame[i]=Math.max(brushFrame[i],force*(1-r/radius));fx+=dx;fy+=dy;dir=Math.sign(dx)||dir}
+     }
+   }
+   let affected=0,amount=0,sum=0;
+   for(let i=0;i<N;i++)if(brushFrame[i]>.015){
+     const h=m[i],removed=(h-.32)*brushFrame[i];if(removed<=.011)continue;
+     m[i]-=removed;amount+=removed;sum+=i*removed;affected++;
+   }
+   if(amount>.07){
+     swept++;cursorMass+=amount;capDirty=true;lastSweep=sim;
+     const i=sum/amount,vx=clamp(Math.abs(fx)*.63+24,27,133)*dir,x=wx+width*i/(N-1),y=wy+lipAt(foot,i/(N-1))-lipAt(m,i/(N-1))-6;
+     if(nl<limit-9){
+       const n=clamp(1+(affected/4|0),1,3);
+       for(let j=0;j<n;j++){spawn(x+rand(-8,8),y+rand(-2,2),rand(1.5,3.9),vx+rand(-27,27),rand(-61,-25),0,amount*.22/n);cursorShots++}
+       if(amount>2.7)spawn(x,y,rand(10,17),vx*.72,rand(-23,-8),2);
+       if(amount>6.9)spawn(x,y,rand(3.1,5.5),vx*.77,rand(-64,-25),1,amount*.76);
+     }
+   }
  }
  function relax(dt){
    let changed=false;
@@ -190,7 +337,7 @@ window.createDeskSnow=({desktop,panel,win,clock})=>{
      m[i]-=extra1;m[j]-=extra2;capDirty=true;
      const amount=(side?rightWater:leftWater)+extra1+extra2;
      if(side)rightWater=0;else leftWater=0;
-     emitLip(side,amount);slides++;slideMass+=amount;lastSlide=sim;slideSide=side?1:-1;spillClock=rand(.75,1.33);
+     emitLip(side,amount);slides++;slideMass+=amount;lastSlide=sim;slideSide=side?1:-1;spillClock=rand(.90,1.85);
    }
  }
  function shakeStep(dt){
@@ -230,7 +377,7 @@ window.createDeskSnow=({desktop,panel,win,clock})=>{
    sim+=dt;gust-=dt;
    if(gust<=0){windTo=rand(-27,36);gust=rand(2.2,5.2)}
    wind+=(windTo-wind)*dt*.53;
-   if(hasWindow)shakeStep(dt);
+   if(hasWindow){sweepStep();shakeStep(dt)}
    for(let i=0;i<count;i++){
      const f=ambient[i],z=f.z;
      f.ox=f.x;f.oy=f.y;
@@ -251,17 +398,27 @@ window.createDeskSnow=({desktop,panel,win,clock})=>{
      if(f.y>=H){land(f.x,.47);recycle(f);}
      else if(f.x<-11)f.x=f.ox=W+9;else if(f.x>W+11)f.x=f.ox=-9;
    }
-   oldX=wx;oldY=wy;
+   stepCrystals(dt);oldX=wx;oldY=wy;
    if(hasWindow)relax(dt);
    for(let i=nl-1;i>=0;i--){
      const f=loose[i];f.age+=dt;f.ox=f.x;f.oy=f.y;
-     if(f.age<f.lip){
-       const u=f.age/f.lip;
-       f.x+=f.side*(26+u*55)*dt;f.y+=(u*u*71-4)*dt;
+     if(f.lip>0 && !f.hasDetached){
+       const u=Math.min(1,f.age/f.lip),progress=u*(.47+.53*u);
+       const lip=f.side<0?-2.8:width+2.8, local=mix(f.local,lip,progress);
+       f.x=wx+local;
+       const shoulder=lipAt(foot,clamp(local/width,0,1))-lipAt(m,clamp(local/width,0,1))*.7;
+       f.y=wy+mix(f.startY,shoulder,u*.90)+u*u*3.4;
+       if(f.slideId===slides){traceX=f.x;traceY=f.y;traceV=(f.y-f.oy)/dt;}
+       if(u>=1){
+         f.hasDetached=true;f.vx=clamp((f.x-f.ox)/dt,-137,137);
+         f.vy=clamp((f.y-f.oy)/dt,6,75);detaches++;
+         if(nl<limit-6){spawn(f.x+f.side*.75,f.y-1.3,rand(1.6,2.45),f.vx*.7,f.vy*rand(.53,.91),0,f.volume*.10);}
+       }
      }else{
        f.x+=f.vx*dt;f.y+=f.vy*dt;
        f.vy+=f.g*dt;f.vx+=(wind*.28-f.vx)*(f.kind===2?.82:.27)*dt;
-       if(f.kind===1&&f.lip>0&&!f.broke&&f.age>f.lip+.18){
+       if(f.lip>0 && f.kind===1 && f.slideId===slides){traceX=f.x;traceY=f.y;traceV=f.vy}
+       if(f.kind===1&&f.lip>0&&f.hasDetached&&!f.broke&&f.age>f.lip+.16){
          f.broke=true;f.s*=.84;
          for(let j=0;j<3;j++)spawn(f.x,f.y,rand(1.4,2.85),f.vx+rand(-23,24),f.vy*rand(.60,.92),0,f.volume*.12);
          f.volume*=.65;
@@ -279,7 +436,7 @@ window.createDeskSnow=({desktop,panel,win,clock})=>{
    g.lineTo(x+w,y+arr[n-1]);
  }
  function paintCap(t,force=false){
-   if(!hasWindow||!width||!shades||(!force&&t-lastCap<31))return;
+   if(!hasWindow||!width||!shades||(!force&&t-lastCap<(sim-lastSweep<.24?15:30)))return;
    let dirty=capDirty,peak=0;
    for(let i=0;i<N;i++){
      const delta=m[i]-vis[i];if(Math.abs(delta)>.012){vis[i]+=force?delta:delta*(delta<0?.75:.66);dirty=true;}
@@ -288,12 +445,24 @@ window.createDeskSnow=({desktop,panel,win,clock})=>{
    if(!force&&!dirty)return;
    capDirty=false;lastCap=t;
    rim.clearRect(0,0,width+2*BLEED,CAPHEIGHT);
+   // The pile casts a short, local shadow onto the pale titlebar. Its lower edge varies
+   // with pressure and height: there is no horizontal highlight or colored outline.
+   rim.fillStyle=contactBrush;rim.beginPath();rim.moveTo(BLEED,CAPTOP+R);
+   rim.quadraticCurveTo(BLEED+3,CAPTOP+.6,BLEED+R,CAPTOP);
+   rim.lineTo(BLEED+width-R,CAPTOP);
+   rim.quadraticCurveTo(BLEED+width-3,CAPTOP+.6,BLEED+width,CAPTOP+R);
+   for(let i=N-2;i>0;i--){
+     const x=width*i/(N-1), h=Math.max(0,vis[i]-.7);
+     rim.quadraticCurveTo(BLEED+x+width/(N-1)*.40,CAPTOP+foot[i]+.4+Math.min(5.1,h*.55),BLEED+x,CAPTOP+foot[i]+.4+Math.min(5.1,h*.55));
+   }
+   rim.closePath();rim.fill();
    drawTop(rim,profile,BLEED,CAPTOP,width,N);
    // Bottom hugs the actual Windows 11 corner instead of a flat rectangle/blue bar.
    rim.lineTo(BLEED+width,CAPTOP+R);
    rim.quadraticCurveTo(BLEED+width-.45,CAPTOP+.80,BLEED+width-R,CAPTOP+.17);
    rim.quadraticCurveTo(BLEED+width*.51,CAPTOP+.08,BLEED+R,CAPTOP+.17);
    rim.quadraticCurveTo(BLEED+.45,CAPTOP+.80,BLEED,CAPTOP+R);rim.closePath();rim.fillStyle=shades[Math.min(30,Math.round(peak))];rim.fill();
+   if(granuleBrush){rim.fillStyle=granuleBrush;rim.globalAlpha=.75;rim.fill();rim.globalAlpha=1;}
    // Subtle matte grains inside the snow body, not a stroked silhouette.
    for(let i=1;i<N-1;i++){
      const z=vis[i]; if(z<2.4)continue;
@@ -337,11 +506,12 @@ window.createDeskSnow=({desktop,panel,win,clock})=>{
      ctx.globalAlpha=fade*(p.kind===2?.255:behind?.78:.95);
      stamp(p.tex,x,y,p.kind===2?p.s*(1+p.age*1.35):p.s);
    }
-   ctx.globalAlpha=1;paintCap(t);
+   ctx.globalAlpha=1;paintCap(t);paintCrystals(a,t);
  }
  function report(t,work,dt){
    if(!probe)return;
    probe({t,work,dt,active,frames,hits,slides,slideMass,manualMass,sim,lastSlide,slideSide,
+      slideStarted,detaches,traceX,traceY,traceV,tracks,swept,cursorMass,cursorShots,crystalCount,crystalHits,
       loose:nl,particles:count,rebuilds,level,scale:ratio,
       cap:[...m],peak:Math.max(...m),window:hasWindow?{x:wx,y:wy,w:width,h:height}:null,
       surface:[scene.width,scene.height], onShake:shakeIssued>0&&t-shakeIssued<600, shakes:stage});
@@ -374,10 +544,10 @@ window.createDeskSnow=({desktop,panel,win,clock})=>{
  function sync(){
    const on=observed&&enabled&&!document.hidden&&!reduced.matches;
    if(on===active){if(!on&&observed){paintFloor(0,true);paintCap(0,true);paintStill()}return}
-   active=on;host.dataset.snow=on?'live':'still';
+   active=on;host.dataset.snow=on?'live':'still';if(flakesLayer)flakesLayer.hidden=!on;
    if(on){last=0;next=0;lag=0;id=requestAnimationFrame(tick);clock()}
    else{
-     if(id)cancelAnimationFrame(id);id=0;nl=0;gesture=null;shakeStarted=-1;settling=0;
+     if(id)cancelAnimationFrame(id);id=0;nl=0;gesture=null;shakeStarted=-1;settling=0;pt=-1000;qStart=qEnd;
      win.style.transform='';if(observed&&!document.hidden){paintFloor(0,true);paintCap(0,true);paintStill()}
      report(performance.now(),0,0);
    }
