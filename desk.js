@@ -24,12 +24,12 @@
  }
  function reset() {
    clearTimeout(gestureTimer);
-   snow.stopShake();snow.endDrag();
-   phase(0);
+   const offset=snow.stopShake()||0;snow.endDrag();
+   phase(0);return offset;
  }
  function flurry(power=1,dir=1,manual=false) {
-   reset();
-   snow.shed(power,dir,!manual);
+   const offset=reset();
+   snow.shed(power,dir,!manual,offset);
    phase(reduced.matches?2:1);
    gestureTimer=setTimeout(()=>phase(2),1000);
  }
@@ -62,19 +62,21 @@
  }
  const motions=new Map();
  function stopMotion(el){const old=motions.get(el);if(old){motions.delete(el);old.cancel()}}
- function motion(el,frames,duration,settle=()=>{}){
+ function motion(el,frames,duration,settle=()=>{},easing='cubic-bezier(.18,.8,.28,1)'){
    stopMotion(el);
    if(reduced.matches||!el.animate){settle();return;}
-   const anim=el.animate(frames,{duration,easing:'cubic-bezier(.18,.8,.28,1)',fill:'both'});
+   const anim=el.animate(frames,{duration,easing,fill:'both'});
    motions.set(el,anim);
    anim.onfinish=()=>{if(motions.get(el)!==anim)return;stopMotion(el);settle()};
  }
  const seek=()=>({translate:getComputedStyle(win).translate,scale:getComputedStyle(win).scale,opacity:getComputedStyle(win).opacity});
- let windowOpen=true;
+ let windowOpen=true, parked=false;
  function toggle(open,minimized=false) {
    if(open===windowOpen)return;
    const reversing=motions.has(win),current=reversing?seek():null;
-   stopMotion(win);reset();windowOpen=open;
+   const dockMotion=open?parked:minimized;
+   if(!open)parked=minimized;
+   stopMotion(win);const shakingOffset=reset();windowOpen=open;
    task.setAttribute('aria-expanded',String(open));accessible(task,open?'demo.taskMin':'demo.open');
    if(open){
      const wasHidden=panel.hidden;
@@ -83,20 +85,33 @@
      $('#inline-shake').focus({preventScroll:true});
    }else{task.focus({preventScroll:true});panel.inert=true}
    const w=win.getBoundingClientRect(),icon=task.getBoundingClientRect();
-   const dock={translate:(icon.left+icon.width/2-w.left-w.width/2)+'px '+(icon.top+icon.height/2-w.top-w.height/2)+'px',scale:'.20',opacity:0};
+   const dock={translate:(icon.left+icon.width/2-w.left-w.width/2)+'px '+(icon.top+icon.height/2-w.top-w.height/2)+'px',scale:dockMotion?String(clamp(Math.min(icon.width/w.width,icon.height/w.height),.07,.17)):'.20',opacity:0};
    const dismiss={translate:'0 11px',scale:'.965',opacity:0};
    const natural={translate:'0 0',scale:'1',opacity:1};
    const end=open?natural:minimized?dock:dismiss;
    panel.dataset.transitioning='true';
-   motion(win,[current||(open?dock:natural),end],open?220:minimized?200:150,()=>{
+   const begin=current||(open?dock:{...natural,translate:shakingOffset+'px 0'});
+   // Keep the window readable on its flight. Fade only near the dock, not throughout.
+   const along=(a,b,k)=>a+(b-a)*k;
+   const pose=(from,to,k,opacity)=>{
+     const [ax,ay]=from.translate.split(' ').map(parseFloat),[bx,by]=to.translate.split(' ').map(parseFloat);
+     return {translate:along(ax||0,bx||0,k)+'px '+along(ay||0,by||0,k)+'px',
+       scale:along(from.scale==='none'?1:parseFloat(from.scale),parseFloat(to.scale),k),opacity};
+   };
+   const frames=dockMotion?[begin,open?{...pose(begin,end,.24,Math.max(.83,+begin.opacity)),offset:.24}:
+     {...pose(begin,end,.85,Math.min(.95,+begin.opacity)),offset:.85},end]:[begin,end];
+   motion(win,frames,dockMotion?(reversing?255:315):open?220:150,()=>{
      delete panel.dataset.transitioning;panel.hidden=!open;
      if(!open)intro.hidden=true;
      snow.geometry();
-   });
+   },dockMotion?'cubic-bezier(.38,.10,.52,.95)':undefined);
  }
  for(const el of [shake,$('#inline-shake'),$('.perch')])el.addEventListener('click',()=>flurry());
  grip.addEventListener('pointerdown',e=>{
    if(!e.isPrimary||e.button!==0||panel.dataset.transitioning)return;
+   // Transfer the visible position to the pointer's layer when grabbed mid-kick.
+   const shakingOffset=snow.stopShake()||0;
+   if(shakingOffset)position(x+shakingOffset,y);
    const d=desktop.getBoundingClientRect(),b=panel.getBoundingClientRect();
    gesture={id:e.pointerId,sx:e.clientX,sy:e.clientY,ox:x,oy:y,px:x,py:y,pt:e.timeStamp,vx:0,vy:0,moved:false,
     xMin:x+d.left+8-b.left,xMax:x+d.right-8-b.right,
@@ -133,7 +148,7 @@
  document.addEventListener('visibilitychange',()=>{if(document.hidden)reset();else clock()});
  reduced.addEventListener('change',()=>{reset();if(reduced.matches)for(const anim of motions.values())anim.finish()});
  window.addEventListener('resize',()=>{
-   if(!panel.hidden){
+   if(!panel.hidden&&!panel.dataset.transitioning){
      if(panel.classList.contains('centered'))resizeWindow(false);
      else {position(0,0);keepVisible()}
    }

@@ -17,13 +17,16 @@ window.createDeskSnow=({desktop,panel,win,clock})=>{
  const floorProfile=Float32Array.from(floor,h=>-h);
  let capX=0,capY=1;
  const intensitys=[.58,1,1.49,1.92];
- let intensity=1, vxDrag=0,vyDrag=0,dragClock=0,dragFresh=-100,dragging=false,slidingDrag=false,dragMass=0,dragBursts=0;
+ let intensity=1, vxDrag=0,vyDrag=0,dragFresh=-100,dragging=false,slidingDrag=false,dragMass=0,dragBursts=0;
  let floorSwept=0,cursorFloorMass=0;
+ const peelBins=Array.from({length:8},()=>({m:0,x:0,y:0}));
+ let peelPower=0,peelVx=0,peelVy=0,peelSide=0,peelPhase=0,peelPaint=0,peelPaintAt=0,dragEmitBudget=0;
  const layers=[.32,.50,.69,.82],stride=48;
  let W=0,H=0, ratio=1, capR=1,edgeR=1,shades,floorShade, count=0,level=0, contactBrush,granuleBrush;
  let X=0,Y=0,shownX=0,shownY=0,panRaf=0,originX=0,originY=0,width=0,height=0,hasWindow=true,pageX=0,pageY=0;
  let oldX=0,oldY=0,wx=0,wy=0,lag=0,next=0,last=0,sim=0,id=0,reflow=0;
- let shakeStarted=-1,arm=0,shakeIssued=0,gesture=null,lastShed=-100;
+ let kick=null,kickRaf=0,shakeIssued=0,gesture=null,lastShed=-100;
+ const kickTimes=[0,54,126,204,270],kickPeaks=[0,1,-.32,.068,0];
  let settling=0,lastCap=-100,lastFloor=-100,capDirty=true,floorDirty=true,capShade=0;
  let observed=false,enabled=true,interactive=false,active=false,clockAt=0, wind=2,windTo=9,gust=0;
  let hits=0,frames=0,rebuilds=0,mean=0,jank=0,busy=0,good=0,leftWater=0,rightWater=0;
@@ -36,12 +39,12 @@ window.createDeskSnow=({desktop,panel,win,clock})=>{
  const queueSize=48,brushInput=new Float32Array(queueSize*4);
  function band(size){
    return {weight:new Float32Array(size),
-     lo:size,hi:-1,dir:0,travel:0,mass:0,x:0,y:0,emittedAt:-1000,lastSeen:-1000,dirty:[0,0,0,0]};
+     lo:size,hi:-1,dir:0,travel:0,credit:0,lastSeen:-1000,dirty:[0,0,0,0]};
  }
  const rimBrush=band(N),barBrush=band(F);
- let qStart=0,qEnd=0,px=0,py=0,pt=-1000,brushRaf=0,brushAt=0,swept=0,cursorMass=0,cursorShots=0,lastDragShed=-1000;
+ let qStart=0,qEnd=0,px=0,py=0,pt=-1000,brushRaf=0,dustWasPainted=false,swept=0,cursorMass=0,cursorShots=0,lastDragShed=-1000;
  let brushCapPaints=0,brushFloorPaints=0,brushDustPaints=0,brushInputs=0;
- const plume=Array.from({length:88},()=>({b:0,x:0,y:0,vx:0,vy:0,g:0,size:0,alpha:0,age:0,life:0,tex:0}));
+ const plume=Array.from({length:88},()=>({b:0,x:0,y:0,vx:0,vy:0,g:0,size:0,alpha:0,born:0,life:0,tex:0}));
  const plumeLive=new Uint8Array(4);
  const plumeBorn=new Uint32Array(4);
  let plumeCount=0,burstBudget=0;
@@ -296,6 +299,7 @@ window.createDeskSnow=({desktop,panel,win,clock})=>{
  }
  function queueBrush(e){
    const x=e.pageX-pageX,y=e.pageY-pageY,t=e.timeStamp;
+   if(t<pt)return; // Coalesced samples must not send the stroke backwards in time.
    if(pt>=0&&t-pt<130){
      const dx=x-px,dy=y-py,l2=dx*dx+dy*dy;
      if(l2<.0016)return; // Discard duplicates, not successive subpixel movement.
@@ -384,7 +388,7 @@ window.createDeskSnow=({desktop,panel,win,clock})=>{
      if(Math.abs(dx)>.10)b.dir=Math.sign(dx);
    }
  }
- function spray(kind,x,y,vx,vy){
+ function spray(kind,x,y,vx,vy,born=performance.now()){
    const brush=kind<2,low=mobile.matches||level>0;
    const cap=brush?(low?34:56):(low?30:44);
    if(plumeCount>=plume.length||
@@ -395,7 +399,7 @@ window.createDeskSnow=({desktop,panel,win,clock})=>{
    // A fine bright core, a soft edge and an occasional larger individual flake.
    const z=fleck(0,1);
    f.size=z<.26?fleck(1.20,2.05):z<.83?fleck(2.05,3.67):fleck(3.6,5.20);
-   f.alpha=fleck(.54,.98);f.age=0;f.life=brush?fleck(.34,.61):fleck(.36,.66);
+   f.alpha=fleck(.54,.98);f.born=born;f.life=brush?fleck(.34,.61):fleck(.36,.66);
    plumeLive[kind]++;plumeBorn[kind]++;
    return true;
  }
@@ -431,21 +435,28 @@ window.createDeskSnow=({desktop,panel,win,clock})=>{
      paintLedge(Math.max(0,lo-2),Math.min(F-1,hi+2));brushFloorPaints++;
    }
    const timeGap=t-b.lastSeen;
-   if(timeGap>90){b.mass=b.x=b.y=0;}
-   const flick=clamp(travel/Math.max(8,Math.min(33,timeGap)),0,.85);
-   b.lastSeen=t;b.mass+=amount;b.x+=(left*amount+span*x);b.y+=base*amount+y;
-   if(b.mass<(windowed?.21:.16)||t-b.emittedAt<15.4)return;
-   const sx=b.x/b.mass,sy=b.y/b.mass;
-   const n=clamp(1+Math.floor(b.mass*(windowed?.57:1.14)*(1+flick*.28)),1,7);
-   b.emittedAt=t;
+   const fresh=timeGap>=0&&timeGap<=72;
+   if(!fresh)b.credit=0;
+   const elapsed=fresh?clamp(timeGap,0,34):BEAT;
+   const flick=clamp(travel/Math.max(8,elapsed),0,.85);
+   b.lastSeen=t;
+   // Keep fractional emission value between genuine contacts rather than
+   // withholding the whole plume for a 15.4 ms gate (2 or 3 display frames).
+   // One opening kick; subsequent light emission is time-, not refresh-, based.
+   b.credit+=amount*(windowed?.60:1.18)*(1+flick*.28)+Math.min(elapsed/BEAT,amount*4.2);
+   const earned=Math.floor(b.credit);
+   b.credit-=earned; // No stored burst if the existing particle pool is busy.
+   const n=Math.min(7,earned);
+   if(!n)return;
+   const sx=left+span*x/amount,sy=base+y/amount;
+   const spread=Math.min(6,elapsed*.42);
    for(let j=0;j<n;j++){
      const x=sx+fleck(-6.4,6.4),y=sy+fleck(-4.7,1.3);
      const vx=b.dir*(fleck(24,95)+flick*60)+fleck(-44,44);
-     if(!spray(windowed?0:1,x,y,vx,fleck(-103,-35)-flick*15))break;
+     const born=t-spread*(n-j-1)/n;
+     if(!spray(windowed?0:1,x,y,vx,fleck(-103,-35)-flick*15,born))break;
      cursorShots++;
    }
-   // Do not accumulate a backlog that could burst after the user stops moving.
-   b.mass=b.x=b.y=0;
  }
  function clearPlumes(){
    for(const b of plumeBands){
@@ -454,15 +465,20 @@ window.createDeskSnow=({desktop,panel,win,clock})=>{
    }
  }
  const plumeBands=[rimBrush,barBrush,{dirty:[0,0,0,0]}];
- function paintPlumes(dt){
+ function paintPlumes(t){
    clearPlumes();
    for(let i=plumeCount-1;i>=0;i--){
-     const f=plume[i];f.age+=dt;f.x+=f.vx*dt;f.y+=f.vy*dt;f.vy+=f.g*dt;f.vx*=1-dt*.64;
-     if(f.age>=f.life||f.y>=H+f.size||f.x<-f.size||f.x>W+f.size){
+     const f=plume[i],age=Math.max(0,(t-f.born)*.001);
+     // Presentation follows the actual age since emission. A new flake must
+     // never be integrated over time before it existed. Analytic drag/gravity
+     // also avoids slowing then jumping when an actual refresh is missed.
+     const drift=age*(1-age*(.32-.068*age));
+     const cx=f.x+f.vx*drift,cy=f.y+age*(f.vy+age*f.g*.5);
+     if(age>=f.life||cy>=H+f.size||cx<-f.size||cx>W+f.size){
        plumeLive[f.b]--;plume[i]=plume[--plumeCount];plume[plumeCount]=f;continue;
      }
-     const r=f.size,x=f.x-r,y=f.y-r,d=plumeBands[Math.min(2,f.b)].dirty;
-     dustCtx.globalAlpha=f.alpha*Math.min(1,.36+f.age*16,(f.life-f.age)*6.8);
+     const r=f.size,x=cx-r,y=cy-r,d=plumeBands[Math.min(2,f.b)].dirty;
+     dustCtx.globalAlpha=f.alpha*Math.min(1,.36+age*16,(f.life-age)*6.8);
      dustCtx.drawImage(atlas,f.tex*stride,0,stride,stride,x,y,r*2,r*2);
      const a=Math.floor(x-2),b=Math.floor(y-2),right=Math.ceil(x+r*2+2),bottom=Math.ceil(y+r*2+2);
      if(!d[2]){d[0]=a;d[1]=b;d[2]=right-a;d[3]=bottom-b;}
@@ -489,8 +505,8 @@ window.createDeskSnow=({desktop,panel,win,clock})=>{
      }
    }
    applyBrush(rimBrush,m,true,bx,width,by,t);applyBrush(barBrush,floor,false,0,W,H,t);
-   if(plumeCount||brushAt)paintPlumes(brushAt?clamp((t-brushAt)/1000,0,.041):0);
-   brushAt=plumeCount?t:0;
+   if(plumeCount||dustWasPainted)paintPlumes(t);
+   dustWasPainted=plumeCount>0;
    if(probe)report(t,0,0,performance.now()-start);
    if(plumeCount||qStart!==qEnd)brushRaf=requestAnimationFrame(brushTick);
  }
@@ -503,36 +519,78 @@ window.createDeskSnow=({desktop,panel,win,clock})=>{
    if(panRaf){cancelAnimationFrame(panRaf);panRaf=0}
    commitPan();dragging=false;slidingDrag=false;vxDrag=vyDrag=0;
  }
+ function paintDraggedCap(t){
+   peelPaint=0;
+   if(!interactive||!hasWindow||panel.dataset.transitioning){peelPaintAt=0;return;}
+   const dt=peelPaintAt?clamp((t-peelPaintAt)*.001,0,.050):BEAT*.001;
+   peelPaintAt=t;
+   const pending=paintCap(t,false,1-Math.exp(-dt/.025));
+   if(probe)report(t,0,0);
+   if(peelPower>0||pending)peelPaint=requestAnimationFrame(paintDraggedCap);
+   else peelPaintAt=0;
+ }
+ function stopPeel(){
+   peelPower=0;peelVx=peelVy=peelSide=0;
+   if(peelPaint)cancelAnimationFrame(peelPaint);
+   peelPaint=peelPaintAt=0;
+   for(const b of peelBins)b.m=b.x=b.y=0;
+ }
  function dragStep(dt){
-   if(!dragging||performance.now()-dragFresh>92){slidingDrag=false;return;}
-   const speed=Math.hypot(vxDrag,vyDrag);
-   // Hysteresis avoids drop bursts from normal pointer sampling and around the threshold.
+   const moving=dragging&&performance.now()-dragFresh<=92;
+   const speed=moving?Math.hypot(vxDrag,vyDrag):0;
    if(!slidingDrag&&speed>=420)slidingDrag=true;
    if(slidingDrag&&speed<250)slidingDrag=false;
-   if(!slidingDrag)return;
-   dragClock-=dt;
-   if(dragClock>0||nl>limit-12)return;
-   dragClock=clamp(.072-(speed-420)*.000033,.031,.073);
-   const power=clamp((speed-264)/900,.12,1);
-   const side=Math.sign(vxDrag)||1;
-   // Shed a few local pockets per tick. Keep the rest on the surface.
-   const clips=speed>800?5:3;
-   let removed=0;
-   for(let n=0;n<clips;n++){
-     const i=clamp(Math.round(rand(2,N-3)-side*rand(0,7)),2,N-3);
-     let chunk=0;const depth=m[i];
-     for(let j=i-2;j<=i+2;j++){
-       const off=Math.abs(j-i),h=m[j], vol=Math.max(0,h-.7)*(1-off*.25)*(.08+.25*power);
-       m[j]-=vol;chunk+=vol;
-     }
-     if(chunk<.20)continue;removed+=chunk;
-     const x=wx+width*i/(N-1),y=wy+foot[i]-depth*.81;
-     const vx=clamp(-vxDrag*.095,-130,130),vy=clamp(-vyDrag*.052,-56,35);
-     const count=chunk>3.4?2:1;
-     for(let j=0;j<count;j++)spawn(x+rand(-8,8),y+rand(-5,3),rand(1.9,6.0),vx+rand(-38,38),vy+rand(-90,-44),j===0?1:0,chunk/count);
-     if(chunk>1.2&&burstBudget)shedPowder(3,x,y,chunk,vx,vy);
+   if(!slidingDrag&&peelPower===0)return;
+   const target=slidingDrag?clamp((speed-220)/850,.10,1):0;
+   peelPower+=(target-peelPower)*(1-Math.exp(-dt/(target>peelPower?.040:.057)));
+   if(!target&&peelPower<.025){
+     peelPower=0;
+     for(const b of peelBins)b.m=b.x=b.y=0;
+     return;
    }
-   if(removed>.08){dragMass+=removed;dragBursts++;capDirty=true;lastDragShed=sim;}
+   const stiffness=1-Math.exp(-dt/.054);
+   peelVx+=((moving?vxDrag:0)-peelVx)*stiffness;
+   peelVy+=((moving?vyDrag:0)-peelVy)*stiffness;
+   peelSide+=(clamp(peelVx/520,-1,1)-peelSide)*stiffness;
+   peelPhase=(peelPhase+dt*(2.5+peelPower*5.7))%6.2831853;
+   const a=clamp(.45-peelSide*.25+.15*Math.sin(peelPhase),.07,.91);
+   const b=clamp(.69-peelSide*.25+.12*Math.sin(peelPhase+1.15),.13,.94);
+   // Carry a smooth pressure patch along the trailing lip. Infinitesimal
+   // losses add up between frames instead of erasing random blocks at once.
+   const follow=clamp(Math.hypot(peelVx,peelVy)/Math.max(420,speed),0,1);
+   // A quick reversal has to redirect the moving top layer before it can shed
+   // more. This prevents a left-right zigzag from eating the whole pile.
+   const rate=dt*peelPower*(2.35+3.50*peelPower)*.83*mix(.42,1,follow);
+   let removed=0;
+   for(let i=0;i<N;i++){
+     const u=i/(N-1),h=m[i];
+     if(h<=.62)continue;
+     const pressure=.075+.83*smooth(clamp(1-Math.abs(u-a)/.30,0,1))+
+       .43*smooth(clamp(1-Math.abs(u-b)/.23,0,1));
+     const vol=(h-.62)*Math.min(.17,rate*pressure);
+     if(vol<.00025)continue;
+     const band=peelBins[Math.min(peelBins.length-1,Math.floor(u*peelBins.length))];
+     band.m+=vol;band.x+=u*vol;band.y+=(foot[i]-vis[i]*.87)*vol;
+     m[i]-=vol;removed+=vol;
+   }
+   if(removed>.0001){
+     dragMass+=removed;capDirty=true;lastDragShed=sim;
+     if(!peelPaint)peelPaint=requestAnimationFrame(paintDraggedCap);
+   }
+   // Snow which actually detached supplies the nearby airborne flakes. A bin
+   // carries only a little residue to the next frame, never a timed slab.
+   let batches=Math.min(2,dragEmitBudget);
+   while(batches-->0){
+     let bin=null;
+     for(const q of peelBins)if(q.m>=(bin?bin.m:1.38))bin=q;
+     if(!bin)break;
+     const mass=bin.m,x=wx+width*bin.x/mass,y=wy+bin.y/mass;
+     const vx=clamp(-peelVx*.103,-135,135),vy=clamp(-peelVy*.056,-55,37);
+     const n=mass>6?2:1;
+     for(let i=0;i<n;i++)spawn(x+rand(-4,4),y+rand(-3,1.5),rand(1.8,5.0),vx+rand(-30,30),vy+rand(-86,-39),i%2,mass/n);
+     if(burstBudget)shedPowder(3,x,y,mass,vx,vy);
+     dragEmitBudget--;dragBursts++;bin.m=bin.x=bin.y=0;
+   }
  }
  function relax(dt){
    let changed=false;
@@ -574,12 +632,17 @@ window.createDeskSnow=({desktop,panel,win,clock})=>{
      emitLip(side,amount);slides++;slideMass+=amount;lastSlide=sim;slideSide=side?1:-1;spillClock=rand(.90,1.85);
    }
  }
- function shakeStep(dt){
+ function shakeStep(t){
    if(!gesture)return;
    const g=gesture;if(nl>limit-9){gesture=null;return;}
-   // Emit in small clusters across ~140ms, not one synchronous burst on input.
+   const age=Math.max(0,t-g.issued);
+   // Let the casing take the initial impulse first; release most of the
+   // same pile around the first push and rebound rather than all on click.
+   const goal=Math.floor(N*smooth(clamp((age-14)/132,0,1)));
+   const slip=g.dynamics?clamp(-kickPose(g.dynamics,age,true)*.19,-62,62):g.dir*-16;
+   const drift=Math.abs(slip)>7?Math.sign(slip):-g.dir;
    let budget=8;
-   while(budget-- && g.iter<N){
+   while(budget-- && g.iter<goal){
      const i=(g.iter++*23+g.seed)%N,h=m[i],u=i/(N-1);
      const force=g.power*(.37+.42*Math.exp(-Math.pow((u-g.patch)*3.4,2))+.05*Math.sin(i*.64));
      const take=Math.max(0,h-.37)*force;
@@ -587,11 +650,11 @@ window.createDeskSnow=({desktop,panel,win,clock})=>{
      m[i]-=take;
      manualMass+=take;capDirty=true;
      if((i+g.seed)%3===0&&take>.37&&burstBudget){
-       shedPowder(2,wx+u*width,wy+foot[i]-h*.78,take,g.dir*24,0);
+       shedPowder(2,wx+u*width,wy+foot[i]-h*.78,take,slip*.72,0);
      }
      if((i+g.seed)%4===0 && take>.23){
-       const px=wx+u*width,py=wy+foot[i]-h*.78,d=g.dir;
-       const lateral=d*rand(14,51)+rand(-39,36);
+       const px=wx+u*width,py=wy+foot[i]-h*.78;
+       const lateral=slip+drift*rand(7,20)+rand(-35,35);
        spawn(px,py,clamp(2.5+take*.49,2.5,6.5),lateral,rand(-107,-43),1,take*.65);
        if((i+g.seed)%8===0){
          spawn(px+rand(-8,8),py-2,rand(1.35,3.75),lateral+rand(-40,40),rand(-112,-28),0,take*.12);
@@ -601,23 +664,42 @@ window.createDeskSnow=({desktop,panel,win,clock})=>{
    }
    if(g.iter>=N)gesture=null;
  }
- function motion(t){
-   let x=0;
-   const age=t-shakeStarted;
-   if(shakeStarted>=0 && age>=0 && age<420){
-     const u=age/420;
-     x=Math.sin(u*6*Math.PI)*Math.pow(1-u,1.48)*arm;
-   }else shakeStarted=-1;
-   return x;
+ // A resolved shape with zero velocity at each turning point. One dominant
+ // push, one small rebound, then rest. No underlying drag transform changes.
+ function kickPose(k,age,velocity=false){
+   if(age<=0)return velocity?0:k.carry;
+   const last=kickTimes.length-1;
+   if(age>=kickTimes[last])return 0;
+   let i=0;while(age>=kickTimes[i+1])i++;
+   const from=i===0?k.carry:k.arm*kickPeaks[i],to=k.arm*kickPeaks[i+1];
+   const span=kickTimes[i+1]-kickTimes[i],u=(age-kickTimes[i])/span;
+   return velocity?(to-from)*6*u*(1-u)*1000/span:mix(from,to,smooth(u));
  }
- function step(dt){
+ function motion(t){return kick?kickPose(kick,t-kick.issued):0;}
+ function setKick(x){
+   if(x===settling)return;
+   settling=x;win.style.transform=x?'translateX('+x.toFixed(3)+'px)':'';
+ }
+ function sampleKick(t){
+   kickRaf=0;if(!kick||!interactive)return;
+   setKick(motion(t));
+   if(t-kick.issued<kickTimes[kickTimes.length-1])kickRaf=requestAnimationFrame(sampleKick);
+   else{kick=null;setKick(0);}
+ }
+ function stopShake(){
+   const offset=settling;
+   kick=null;gesture=null;
+   if(kickRaf)cancelAnimationFrame(kickRaf);
+   kickRaf=0;setKick(0);return offset;
+ }
+ function step(dt,t){
    if(active){
      sim+=dt;gust-=dt;
      if(gust<=0){windTo=rand(-27,36);gust=rand(2.2,5.2)}
      wind+=(windTo-wind)*dt*.53;
    }
    const collide=hasWindow&&!panel.dataset.transitioning;
-   if(collide){shakeStep(dt);dragStep(dt)}
+   if(collide){shakeStep(t);dragStep(dt)}else if(peelPower>0||peelPaint)stopPeel();
    if(active)for(let i=0;i<count;i++){
      const f=ambient[i],z=f.z;
      f.ox=f.x;f.oy=f.y;
@@ -675,16 +757,22 @@ window.createDeskSnow=({desktop,panel,win,clock})=>{
    for(let i=1;i<n;i++)g.quadraticCurveTo(x+(i-1)*dx,y+arr[i-1],x+(i-.5)*dx,y+(arr[i-1]+arr[i])*.5);
    g.lineTo(x+w,y+arr[n-1]);
  }
- function paintCap(t,force=false){
-   if(!hasWindow||panel.dataset.transitioning||!width||!shades||(!force&&t-lastCap<(dragging||gesture||sim-lastDragShed<.24?13:29)))return;
-   let dirty=capDirty,peak=0;
+ function paintCap(t,force=false,peelBlend=0){
+   if(!hasWindow||panel.dataset.transitioning||!width||!shades||
+      (!force&&!peelBlend&&(peelPaint||t-lastCap<(dragging||gesture||sim-lastDragShed<.24?13:29))))return false;
+   let dirty=capDirty,peak=0,pending=false;
    for(let i=0;i<N;i++){
-     const delta=m[i]-vis[i];if(Math.abs(delta)>.012){vis[i]+=force?delta:delta*(delta<0?.75:.66);dirty=true;}
+     const delta=m[i]-vis[i],diff=Math.abs(delta);
+     if(diff>(peelBlend?.003:.012)){
+       const blend=force?1:peelBlend||(delta<0?.75:.66);
+       vis[i]+=delta*blend;dirty=true;
+       if(peelBlend&&diff*(1-blend)>.006)pending=true;
+     }
      peak=Math.max(peak,vis[i]);
    }
-   if(!force&&!dirty)return;
-   capDirty=false;lastCap=t;capShade=Math.min(30,Math.round(peak));
-   paintRim(0,N-1);
+   if(!force&&!dirty)return false;
+   capDirty=false;lastCap=t;capShade=Math.min(30,peak);
+   paintRim(0,N-1);return pending;
  }
  function paintRim(lo,hi){
    if(!shades||!width)return;
@@ -714,7 +802,9 @@ window.createDeskSnow=({desktop,panel,win,clock})=>{
    rim.lineTo(BLEED+width,CAPTOP+R);
    rim.quadraticCurveTo(BLEED+width-.45,CAPTOP+.80,BLEED+width-R,CAPTOP+.17);
    rim.quadraticCurveTo(BLEED+width*.51,CAPTOP+.08,BLEED+R,CAPTOP+.17);
-   rim.quadraticCurveTo(BLEED+.45,CAPTOP+.80,BLEED,CAPTOP+R);rim.closePath();rim.fillStyle=shades[capShade];rim.fill();
+   rim.quadraticCurveTo(BLEED+.45,CAPTOP+.80,BLEED,CAPTOP+R);rim.closePath();rim.fillStyle=shades[Math.floor(capShade)];rim.fill();
+   const bias=capShade-Math.floor(capShade);
+   if(bias>.01){rim.fillStyle=shades[Math.ceil(capShade)];rim.globalAlpha=bias;rim.fill();rim.globalAlpha=1;}
    if(granuleBrush){rim.fillStyle=granuleBrush;rim.globalAlpha=.75;rim.fill();rim.globalAlpha=1;}
    // Subtle matte grains inside the snow body, not a stroked silhouette.
    for(let i=Math.max(1,lo-1);i<=Math.min(N-2,hi+1);i++){
@@ -773,11 +863,11 @@ window.createDeskSnow=({desktop,panel,win,clock})=>{
  }
  function report(t,work,dt,brushWork=0){
    if(!probe)return;
-   probe({t,work,dt,brushWork,brushCapPaints,brushFloorPaints,brushDustPaints,brushInputs,plumeCount,plumeLive:[...plumeLive],plumeBorn:[...plumeBorn],active,interactive,frames,hits,slides,slideMass,manualMass,sim,lastSlide,slideSide,
+   probe({t,work,dt,brushWork,brushCapPaints,brushFloorPaints,brushDustPaints,brushInputs,plumeCount,plumeLive:[...plumeLive],plumeBorn:[...plumeBorn],peelPower,active,interactive,frames,hits,slides,slideMass,manualMass,sim,lastSlide,slideSide,
       slideStarted,detaches,traceX,traceY,traceV,tracks,swept,cursorMass,cursorShots,crystalCount,crystalHits,
       loose:nl,particles:count,ambientParticles:active?count:0,rebuilds,level,scale:ratio,intensity,floor:[...floor],floorSwept,cursorFloorMass,dragMass,dragBursts,dragging,slidingDrag,
       cap:[...m],visibleCap:hasWindow?[...profile]:null,visibleBar:[...floorProfile],capX,capY,peak:Math.max(...m),window:hasWindow?{x:wx,y:wy,w:width,h:height}:null,
-      surface:[scene.width,scene.height], onShake:shakeIssued>0&&t-shakeIssued<600, shakes:stage});
+      surface:[scene.width,scene.height], onShake:!!kick,shakeOffset:settling,shakes:stage});
  }
  // Dedicated, uncapped compositor path for the window and its attached cap.
  // Only the latest pointer target reaches CSS; unrelated canvas settings never
@@ -790,7 +880,7 @@ window.createDeskSnow=({desktop,panel,win,clock})=>{
  // Pausing snowfall and suspending an offscreen/reduced-motion demo are
  // different states. The sky can stop while interactive powder is in flight.
  function skyOrEffects(){
-   return interactive&&(active||nl>0||settling!==0||shakeStarted>=0||
+   return interactive&&(active||nl>0||!!kick||peelPower>0||
      (!panel.hidden&&(!!gesture||(dragging&&performance.now()-dragFresh<92&&Math.hypot(vxDrag,vyDrag)>=250))));
  }
  function startScene(){
@@ -805,10 +895,10 @@ window.createDeskSnow=({desktop,panel,win,clock})=>{
      if(t-next>24)next=t+BEAT;else next+=BEAT;
      lag+=Math.min(.054,Math.max(.0005,dt*.001));
      const shakeX=motion(t);
-     if(shakeX!==settling){win.style.transform=shakeX?'translateX('+shakeX.toFixed(2)+'px)':'';settling=shakeX}
+     setKick(shakeX);
      wx=originX+X+shakeX;wy=originY+Y;
-     burstBudget=mobile.matches||level>0?8:12;
-     while(lag>=STEP){step(STEP);lag-=STEP;}
+     burstBudget=mobile.matches||level>0?8:12;dragEmitBudget=mobile.matches?3:5;
+     while(lag>=STEP){step(STEP,t-(lag-STEP)*1000);lag-=STEP;}
      paint(lag/STEP,t);frames++;drawCounter++;
      if(t>clockAt){clockAt=t+30000;clock()}
      const work=performance.now()-start;
@@ -839,26 +929,34 @@ window.createDeskSnow=({desktop,panel,win,clock})=>{
      else{
        // Remove sky pixels immediately, not the independent brush layer.
        // An existing shaken flake can finish its flight without landing new snow.
-       paintFloor(0,true);paintCap(0,true);
+       paintFloor(0,true);if(!peelPaint)paintCap(0,true);
        if(nl)paint(1,performance.now());else paintStill();
        if(!skyOrEffects()&&id){cancelAnimationFrame(id);id=0;}
      }
      startScene();
    }else{
-     endDrag();commitPan();if(id)cancelAnimationFrame(id);id=0;nl=0;gesture=null;shakeStarted=-1;settling=0;pt=-1000;qStart=qEnd;
-     if(brushRaf)cancelAnimationFrame(brushRaf);brushRaf=0;brushAt=0;plumeCount=0;plumeLive.fill(0);clearPlumes();
-     for(const b of [rimBrush,barBrush]){b.mass=b.x=b.y=0;b.travel=0;}
+     endDrag();commitPan();if(id)cancelAnimationFrame(id);id=0;nl=0;stopShake();stopPeel();pt=-1000;qStart=qEnd;
+     if(brushRaf)cancelAnimationFrame(brushRaf);brushRaf=0;dustWasPainted=false;plumeCount=0;plumeLive.fill(0);clearPlumes();
+     for(const b of [rimBrush,barBrush]){b.credit=0;b.lastSeen=-1000;b.travel=0;}
      win.style.transform='';if(observed&&!document.hidden){paintFloor(0,true);paintCap(0,true);paintStill()}
    }
    report(performance.now(),0,0);
  }
- function shed(power=1,dir=1,animate=true){
+ function shed(power=1,dir=1,animate=true,carry=0){
    if(!hasWindow||!width)return;
    stage++;shakeIssued=performance.now();
    const strength=clamp(power,.32,1), sign=Math.sign(dir)||1;
    if(interactive){
-     gesture={power:strength,dir:sign,iter:0,seed:(Math.random()*N)|0,patch:rand(.25,.75)};
-     if(animate){shakeStarted=shakeIssued;arm=Math.min(21,Math.max(9,W*.022));}
+     let chosen=sign;
+     if(animate){
+       const left=Math.max(0,originX+X-2),right=Math.max(0,W-originX-X-width-2);
+       if((sign>0?right:left)<10&&(sign>0?left:right)>10)chosen=-sign;
+       const arm=chosen*Math.min(chosen>0?right:left,clamp(W*.013,9,17.5));
+       kick={issued:shakeIssued,arm,carry};
+       setKick(carry);
+       if(!kickRaf)kickRaf=requestAnimationFrame(sampleKick);
+     }
+     gesture={power:strength,dir:chosen,issued:shakeIssued,dynamics:kick,iter:0,seed:(Math.random()*N)|0,patch:rand(.25,.75)};
      startScene();
    }else{
      for(let i=0;i<N;i++){const amount=Math.max(0,m[i]-.45)*strength*.55;m[i]-=amount;manualMass+=amount}
@@ -875,5 +973,5 @@ window.createDeskSnow=({desktop,panel,win,clock})=>{
  document.addEventListener('visibilitychange',sync);reduced.addEventListener('change',sync);
  mobile.addEventListener('change',()=>{sizeLayers();geometry()});
  return {shed,move(x,y){X=x;Y=y;if(dragging){if(!panRaf)panRaf=requestAnimationFrame(samplePan)}else{if(panRaf){cancelAnimationFrame(panRaf);panRaf=0}commitPan()}if(!active){wx=originX+X;wy=originY+Y}},geometry,setIntensity,drag,endDrag,setEnabled(value){enabled=value;sync()},
-    stopShake(){shakeStarted=-1;if(settling){settling=0;win.style.transform=''}}};
+    stopShake};
 };
