@@ -24,29 +24,70 @@
     if(event.key===key||event.key===null){choice=mode(event.newValue);apply()}
   });
   function bind(){
-    const dialog=document.querySelector('#personalization'), task=document.querySelector('#task-personalization');
-    if(!dialog||!task||!dialog.showModal)return;
-    inputs=[...dialog.querySelectorAll('input[name=appearance]')];
+    const panel=document.querySelector('#personalization'), task=document.querySelector('#task-personalization');
+    if(!panel||!task)return;
+    const bar=task.closest('.bar');
+    inputs=[...panel.querySelectorAll('input[name=appearance]')];
     inputs.forEach(input=>input.addEventListener('change',()=>{
       if(!input.checked)return;
       choice=mode(input.value);
       try{localStorage.setItem(key,choice)}catch(_){}
       apply();
     }));
-    let opener=task, backdropDown=false;
-    function open(from){
-      if(dialog.open)return;
-      opener=from instanceof HTMLElement?from:task;
-      dialog.showModal();
-      (dialog.querySelector('input:checked')||dialog.querySelector('button')).focus({preventScroll:true});
+    let opener=task, showing=false;
+    // Don't leave a partially scrolled-away flyout focused or a detached panel on screen.
+    const view='IntersectionObserver' in window?new IntersectionObserver(entries=>{
+      if(entries.some(e=>e.intersectionRatio<(e.target===panel ? .92 : .12)))close();
+    },{threshold:[.12,.92]}):null;
+    // The bar is the containing block. Follow its real icon, even when the tray changes width.
+    function position(){
+      if(!showing)return;
+      const icon=task.getBoundingClientRect(), rect=bar.getBoundingClientRect();
+      const x=icon.left-rect.left+icon.width/2;
+      panel.style.setProperty('--gear-x',x+'px');
+      panel.style.setProperty('--origin-x',(x-panel.offsetLeft)+'px');
+      const above=rect.top-16, below=innerHeight-rect.bottom-16;
+      const flip=above<panel.scrollHeight+2 && below>above;
+      panel.toggleAttribute('data-below',flip);
+      panel.style.maxHeight=Math.max(60,flip?below:above)+'px';
     }
-    task.addEventListener('click',()=>open(task));
+    function open(from){
+      opener=from instanceof HTMLElement?from:task;
+      showing=true;
+      position();
+      task.setAttribute('aria-expanded','true');
+      panel.inert=false;
+      panel.setAttribute('data-open','');
+      panel.querySelector('input:checked').focus({preventScroll:true});
+      view?.observe(task);view?.observe(panel);
+    }
+    function close(restore=false){
+      if(!showing)return;
+      showing=false;
+      view?.disconnect();
+      task.setAttribute('aria-expanded','false');
+      if(restore)(opener.isConnected?opener:task).focus({preventScroll:true});
+      panel.inert=true;
+      panel.removeAttribute('data-open');
+    }
+    function outside(event){
+      if(showing&&!panel.contains(event.target)&&!task.contains(event.target))close();
+    }
+    task.addEventListener('click',()=>showing?close(true):open(task));
     document.addEventListener('desktop-snow:personalize',event=>open(event.detail));
-    dialog.querySelector('#personalization-close').addEventListener('click',()=>dialog.close());
-    dialog.addEventListener('pointerdown',event=>{backdropDown=event.target===dialog});
-    dialog.addEventListener('click',event=>{if(backdropDown&&event.target===dialog)dialog.close();backdropDown=false});
-    dialog.addEventListener('close',()=>{backdropDown=false;(opener.isConnected?opener:task).focus({preventScroll:true})});
-    apply();task.hidden=false;
+    panel.querySelector('#personalization-close').addEventListener('click',()=>close(true));
+    document.addEventListener('pointerdown',outside);
+    document.addEventListener('focusin',outside);
+    document.addEventListener('keydown',event=>{
+      if(showing&&event.key==='Escape'&&!event.defaultPrevented){event.preventDefault();close(true)}
+    });
+    window.addEventListener('resize',position);
+    if('ResizeObserver' in window){
+      const layout=new ResizeObserver(position);
+      layout.observe(task.parentElement);
+      layout.observe(bar.querySelector('.tray'));
+    }
+    apply();task.hidden=false;panel.hidden=false;
   }
   if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',bind,{once:true});
   else bind();

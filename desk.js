@@ -194,6 +194,8 @@
  start.addEventListener('click',()=>showMenu(start));search.addEventListener('click',()=>showMenu(search));
  query.addEventListener('input',menuFilter);
  $('#menu-open').addEventListener('click',()=>{closeMenu();toggle(true)});
+ // Tabbing to the gear doesn't fire the pointerdown outside handler.
+ $('#task-personalization').addEventListener('focus',()=>{closeMenu();locale.open=snowTray.open=false});
  $('#menu-personalization').addEventListener('click',()=>{
    const opener=returnFocus;
    closeMenu();

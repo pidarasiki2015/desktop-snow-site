@@ -1,29 +1,73 @@
-/* A Windows-like settings window, opened from the taskbar or Start menu. */
-#task-personalization .i{color:#e1e6ed;stroke-width:1.55}
+/* Reserve the real tray width. Let all five shortcuts share space evenly on a phone. */
+.scene .bar{display:grid;grid-template-columns:1fr minmax(0,max-content) 1fr;padding-inline:max(11px,env(safe-area-inset-left)) max(11px,env(safe-area-inset-right))}
+.bar .task-center{grid-column:2;justify-content:center;gap:5px;margin:0;min-width:0}
+.bar .task-center .tray-btn{display:grid;place-items:center}
+.scene .bar .tray{position:relative;right:auto;grid-column:3;justify-self:end;margin-left:14px}
+#task-personalization .i{color:#e1e6ed;stroke-width:1.55;transition:transform 220ms ease-out}
 #task-personalization:hover .i{color:white}
+#task-personalization[aria-expanded=true]{background:#ffffff20}
+#task-personalization[aria-expanded=true] .i{transform:rotate(30deg);color:#a4dbff}
+@media(max-width:720px),(max-aspect-ratio:9/10){
+ .scene .bar{padding-inline:max(6px,env(safe-area-inset-left)) max(6px,env(safe-area-inset-right))}
+ .bar .task-center{gap:4px}
+ .bar .task-center :is(.tray-btn,.tray-search){min-width:0;width:40px;height:40px}
+ .scene .bar .tray{margin-left:clamp(6px,50vw - 175px,32px)}
+ .scene .bar .tray-more{width:24px}
+}
 @media(max-width:360px) and (max-height:620px){#desktop{padding-top:81px;padding-bottom:clamp(136px,27svh,168px)}}
-#personalization{margin:auto;width:min(420px,calc(100vw - 24px));max-height:calc(100dvh - 28px);padding:0;border:1px solid #cacfce;border-radius:9px;background:#f5f5f5;color:#1f1f1f;box-shadow:0 16px 56px #0005;overflow:auto;color-scheme:light;scrollbar-width:thin}
-#personalization::backdrop{background:#090c1057}
-#personalization[open]{animation:personal-open 175ms cubic-bezier(.2,.75,.25,1) both}
-@keyframes personal-open{from{opacity:0;transform:translateY(8px) scale(.985)}to{opacity:1;transform:none}}
-.personal-caption{min-height:42px;display:flex;align-items:center;justify-content:space-between;background:#ebebeb;border-bottom:1px solid #d8d8d8}
-.personal-shell{font-size:13px;display:flex;align-items:center;gap:8px;padding-left:15px}
-.personal-shell .i{width:15px;height:15px}
-#personalization-close{display:grid;place-items:center;width:45px;align-self:stretch;min-height:42px;color:inherit;border-top-right-radius:8px}
-#personalization-close:hover{background:#b92537;color:#fff}
-#personalization-close .i{width:15px;height:15px}
-#personalization .personal-body{padding:21px clamp(14px,5vw,24px) 24px}
-#personalization h2{font:650 clamp(22px,6vw,27px)/1.2 "Segoe UI",system-ui,sans-serif;letter-spacing:-.02em;margin:0 0 17px}
-.personal-options{padding:0;border:0;margin:0;min-width:0;display:grid;gap:5px}
-.personal-options legend{padding:0 0 8px;font-size:13px;font-weight:550;color:#515151}
-.personal-options label{display:grid;grid-template-columns:20px 1fr 18px;gap:10px;align-items:center;min-height:47px;padding:6px 12px;background:#fff;border:1px solid #dcdcdc;border-radius:5px;cursor:pointer;font-size:14px}
-.personal-options label:hover{background:#f0f0f0}
-.personal-options label:has(input:checked){border-color:#99b3cc}
-.personal-options label:has(input:focus-visible){outline:2px solid #175b98;outline-offset:1px}
-.personal-options label .i{width:17px;height:17px}
-.personal-options input{width:16px;height:16px;margin:0;accent-color:#1863a7;cursor:pointer}
-.personal-options input:focus-visible{outline:none}
-@media(prefers-reduced-motion:reduce){#personalization[open]{animation:none}}
+
+/* A taskbar flyout, not a modal. CSS reverses an interrupted transition in place. */
+#personalization{
+ --side-l:max(10px,env(safe-area-inset-left));--side-r:max(10px,env(safe-area-inset-right));
+ --size:min(312px,100% - var(--side-l) - var(--side-r));
+ --pos:clamp(var(--side-l),var(--gear-x,50%) - var(--size)/2,100% - var(--side-r) - var(--size));
+ --lift:16px;--origin:100%;--active:#0067b5;
+ position:absolute;bottom:calc(100% + 9px);left:var(--pos);width:var(--size);padding:6px 14px 14px;
+ max-height:calc(100dvh - var(--bar) - 18px);overflow:auto;overscroll-behavior:contain;
+ background:#f7f7f7;color:#1b1b1b;border:1px solid #0003;border-radius:9px;
+ box-shadow:0 8px 24px #09101c36,0 2px 5px #09101c21;
+ transform-origin:var(--origin-x,50%) var(--origin);
+ visibility:hidden;opacity:0;pointer-events:none;transform:translateY(var(--lift)) scale(.965);
+ transition:transform 160ms cubic-bezier(.5,0,.8,.65),opacity 145ms ease-in,visibility 0s linear 160ms
+}
+#personalization[data-below]{top:calc(100% + 8px);bottom:auto;--origin:0%;--lift:-16px}
+#personalization[data-open]{
+ visibility:visible;pointer-events:auto;transform:none;opacity:1;
+ transition:transform 225ms cubic-bezier(.15,.78,.24,1),opacity 165ms ease-out
+}
+.personal-caption{display:flex;align-items:center;justify-content:space-between;margin:0 -7px 7px 0}
+#personalization-title{font:600 14px/1.25 var(--system);letter-spacing:normal}
+#personalization-close{display:grid;place-items:center;width:36px;height:36px;min-height:0;padding:0;color:inherit}
+#personalization-close:hover{background:#0001}
+#personalization-close:focus-visible{outline:2px solid var(--active)}
+#personalization-close .i{width:16px;height:16px}
+.personal-options{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+.personal-options label{position:relative;display:grid;align-content:start;gap:7px;text-align:center;line-height:1.3;cursor:pointer;touch-action:manipulation}
+.personal-options input{position:absolute;inset:0;width:100%;height:100%;margin:0;opacity:0;cursor:pointer}
+.personal-options input:focus-visible~[data-i18n]{outline:2px solid var(--active);outline-offset:2px;border-radius:2px}
+.personal-options [data-i18n]{margin-inline:-4px}
+.personal-options input:checked~[data-i18n]{color:var(--active);font-weight:500}
+
+/* Each swatch reuses the desktop wallpaper. The split window means “follow system”. */
+.scheme-sample{--split:50%;position:relative;height:54px;border-radius:4px;background:url(assets/evening.webp) 73% center/cover;box-shadow:inset 0 0 0 1px #0002;pointer-events:none;outline:2px solid transparent;outline-offset:2px;transition:outline-color 135ms}
+input[value=light]+.scheme-sample{--split:100%}
+input[value=dark]+.scheme-sample{--split:0%}
+.scheme-sample:before,.scheme-sample:after{content:"";position:absolute}
+.scheme-sample:before{
+ inset:8px 21% 14px;border-radius:3px;box-shadow:0 2px 5px #09101c40;
+ background:linear-gradient(90deg,#d8dfe7 var(--split),#303030 0) top/100% 6px no-repeat,
+   linear-gradient(90deg,#59677a var(--split),#eee 0) 50% 40%/74% 3px no-repeat,
+   linear-gradient(90deg,#919aa5 var(--split),#aaa 0) 50% 58%/74% 1px no-repeat,
+   linear-gradient(#1763a9 0 0) 23% 84%/42% 5px no-repeat,
+   linear-gradient(90deg,#f5f6f8 var(--split),#202020 0)
+}
+.scheme-sample:after{inset:auto 0 0;height:5px;border-radius:0 0 4px 4px;background:linear-gradient(#70caff 0 0) 50% 50%/3px 3px no-repeat,linear-gradient(90deg,#152231 var(--split),#202020 0)}
+.personal-options label:hover .scheme-sample{outline-color:#858585}
+.personal-options input:checked+.scheme-sample{outline-color:var(--active)}
+:root[data-theme=dark] #personalization{--active:#90ccff;background:#252525;color:#f2f2f2;border-color:#555;box-shadow:0 10px 30px #0006,0 2px 6px #0004}
+:root[data-theme=dark] #personalization-close:hover{background:#ffffff18}
+@media(max-width:330px){.personal-options{gap:10px;font-size:11px}}
+@media(forced-colors:active){.personal-options input:checked+.scheme-sample{outline-color:Highlight}}
 
 /* Graphite, like the app. Blue indicates actions instead of tinting the surfaces. */
 :root[data-theme=dark]{color-scheme:dark;--paper:#1b1b1b;--ink:#f2f2f2;--text:#d5d5d5;--mute:#b7b7b7;--line:#414141;--accent:#91caff;--graphite:#202020;--raised:#282828;--caption:#292929;--edge:#474747;--hover:#373737;--focus:#93cdff}
@@ -72,14 +116,6 @@
 :root[data-theme=dark] #viewer .head{background:var(--caption);color:var(--ink);box-shadow:0 1px 0 #474747}
 :root[data-theme=dark] #dismiss:hover{background:#414141;color:white}
 :root[data-theme=dark] .media a{color:var(--accent)}
-:root[data-theme=dark] #personalization{color-scheme:dark;background:#202020;color:#f2f2f2;border-color:#565656}
-:root[data-theme=dark] .personal-caption{background:#282828;border-color:#3e3e3e}
-:root[data-theme=dark] .personal-options legend{color:#c0c0c0}
-:root[data-theme=dark] .personal-options label{background:#292929;border-color:#3d3d3d}
-:root[data-theme=dark] .personal-options label:hover{background:#333}
-:root[data-theme=dark] .personal-options label:has(input:checked){border-color:#646464}
-:root[data-theme=dark] .personal-options label:has(input:focus-visible){outline-color:#93cdff}
-:root[data-theme=dark] .personal-options input{accent-color:#8bc8fa}
 @media(prefers-color-scheme:dark){
  :root:not([data-theme]){color-scheme:dark;--paper:#1b1b1b;--ink:#f2f2f2;--text:#d5d5d5;--mute:#b7b7b7;--line:#414141;--accent:#91caff}
  :root:not([data-theme]) .window{background:#202020;border-color:#474747}
