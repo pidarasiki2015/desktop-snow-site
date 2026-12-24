@@ -60,7 +60,7 @@ const DesktopSnowI18n = (() => {
     "demo.videoStatus": ["Desktop Snow recording","Відео з Desktop Snow","Запись Desktop Snow"],
     "demo.videoError": ["The recording is unavailable. Close to return to the demo.","Запис недоступний. Закрий це вікно, щоб повернутися до демо.","Запись недоступна. Закрой это окно, чтобы вернуться к демо."],
     "demo.watch": ["Watch Desktop Snow in action","Подивитися Desktop Snow у дії","Посмотреть Desktop Snow в действии"],
-    "demo.videoLength": ["18-second video","Відео · 18 с","Видео · 18 с"],
+    "demo.videoLength": ["20-second video","Відео · 20 с","Видео · 20 с"],
     "demo.videoDirect": ["Open the video file","Відкрити відеофайл","Открыть видеофайл"],
     "nav.skip": ["Skip to features","Перейти до можливостей","Перейти к возможностям"],
     "nav.features": ["Features","Можливості","Возможности"],
@@ -90,8 +90,213 @@ const DesktopSnowI18n = (() => {
     "downloads.fallback": ["View Windows downloads","Переглянути завантаження для Windows","К загрузкам для Windows"]
   };
 
+  Object.assign(copy, {
+ "edition.label": [
+  "Desktop edition",
+  "Версія для платформи",
+  "Версия для платформы"
+ ],
+ "mac.file": [
+  "File",
+  "Файл",
+  "Файл"
+ ],
+ "mac.view": [
+  "View",
+  "Вигляд",
+  "Вид"
+ ],
+ "mac.help": [
+  "Help",
+  "Довідка",
+  "Помощь"
+ ],
+ "mac.notes": [
+  "Release notes",
+  "Нотатки до релізу",
+  "Заметки к релизу"
+ ],
+ "mac.favorites": [
+  "Favorites",
+  "Обране",
+  "Избранное"
+ ],
+ "mac.overview": [
+  "Overview",
+  "Огляд",
+  "Обзор"
+ ],
+ "mac.guide": [
+  "Field guide",
+  "Путівник",
+  "Путеводитель"
+ ],
+ "mac.locations": [
+  "Locations",
+  "Місця",
+  "Места"
+ ],
+ "mac.collection": [
+  "Alpine collection",
+  "Альпійська колекція",
+  "Альпийская коллекция"
+ ],
+ "mac.alpenglow": [
+  "Alpenglow",
+  "Альпійське сяйво",
+  "Альпийское сияние"
+ ],
+ "mac.wallpaper": [
+  "Wallpaper / 01",
+  "Шпалери / 01",
+  "Обои / 01"
+ ],
+ "mac.preview": [
+  "Desktop preview",
+  "Демо робочого столу",
+  "Демо рабочего стола"
+ ],
+ "mac.windowsGallery": [
+  "Windows edition / Settings gallery",
+  "Версія для Windows / Галерея налаштувань",
+  "Версия для Windows / Галерея настроек"
+ ],
+ "mac.getPre": [
+  "Download macOS prerelease",
+  "Завантажити для macOS (передреліз)",
+  "Скачать для macOS (предрелиз)"
+ ],
+ "mac.getStable": [
+  "Download for macOS",
+  "Завантажити для macOS",
+  "Скачать для macOS"
+ ],
+ "mac.fallback": [
+  "View macOS releases",
+  "Переглянути релізи для macOS",
+  "К релизам для macOS"
+ ],
+ "mac.releasePre": [
+  "Prerelease",
+  "Передреліз",
+  "Предрелиз"
+ ],
+ "mac.releaseStable": [
+  "Stable release",
+  "Стабільний реліз",
+  "Стабильный релиз"
+ ],
+ "mac.page.title": [
+  "Desktop Snow · macOS",
+  "Desktop Snow · macOS",
+  "Desktop Snow · macOS"
+ ],
+ "mac.hero.lead": [
+  "Fresh snow for your windows and Dock. Give the title bar a shake, or brush the powder away.",
+  "Свіжий сніг на вікнах і Dock. Струси вікно за заголовок або змети сніг курсором.",
+  "Свежий снег на окнах и Dock. Встряхни окно за заголовок или смахни снег курсором."
+ ],
+ "mac.hero.platform": [
+  "macOS 13+ · Apple silicon & Intel",
+  "macOS 13+ · Apple silicon та Intel",
+  "macOS 13+ · Apple silicon и Intel"
+ ],
+ "mac.demo.phase2": [
+  "Snow on the Dock",
+  "Сніг на Dock",
+  "Снег на Dock"
+ ],
+ "mac.demo.sweep": [
+  "Brush the window or Dock",
+  "Змети сніг із вікна або Dock",
+  "Смахни снег с окна или Dock"
+ ],
+ "mac.demo.min": [
+  "Minimize to Dock",
+  "Згорнути до Dock",
+  "Свернуть в Dock"
+ ],
+ "mac.tray.start": [
+  "Desktop Snow controls",
+  "Керування Desktop Snow",
+  "Управление Desktop Snow"
+ ],
+ "mac.demo.watch": [
+  "Watch the Windows showcase",
+  "Демонстрація версії для Windows",
+  "Демонстрация версии для Windows"
+ ],
+ "mac.demo.videoStatus": [
+  "Desktop Snow · Windows showcase",
+  "Desktop Snow · Демонстрація для Windows",
+  "Desktop Snow · Демонстрация для Windows"
+ ],
+ "mac.features.title": [
+  "From the menu bar",
+  "Усе в смузі меню",
+  "Всё в строке меню"
+ ],
+ "mac.features.lead": [
+  "Open the snowflake in the Mac menu bar to pause snowfall, place decorations or change your settings.",
+  "Натисни сніжинку в смузі меню Mac, щоб призупинити снігопад, розмістити прикраси чи відкрити налаштування.",
+  "Нажми на снежинку в строке меню Mac, чтобы приостановить снегопад, расставить украшения или открыть настройки."
+ ],
+ "mac.snowman.body": [
+  "Stack three snowballs to make a snowman.",
+  "Склади три сніжки, щоб зліпити сніговика.",
+  "Сложи три снежка, чтобы слепить снеговика."
+ ],
+ "mac.plow.body": [
+  "Let snow settle along the top of your Dock.",
+  "Дивись, як сніг збирається на верхньому краї Dock.",
+  "Смотри, как снег накапливается на верхнем крае Dock."
+ ],
+ "mac.faq.platform.question": [
+  "Does it work on my Mac?",
+  "Чи працює програма на моєму Mac?",
+  "Подойдёт ли сборка для моего Mac?"
+ ],
+ "mac.faq.platform.answer": [
+  "macOS 13 or later. One universal Mac build contains both Apple silicon (arm64) and Intel (x86_64) versions.",
+  "Потрібна macOS 13 або новіша. Універсальна збірка містить версії для Apple silicon (arm64) та Intel (x86_64).",
+  "Требуется macOS 13 или новее. В универсальной сборке есть версии для Apple silicon (arm64) и Intel (x86_64)."
+ ],
+ "mac.faq.install.question": [
+  "How do I install the Mac build?",
+  "Як встановити збірку для Mac?",
+  "Как установить сборку для Mac?"
+ ],
+ "mac.faq.install.answer": [
+  "Extract the official universal ZIP, then extract DesktopSnow.app.zip inside it. Move DesktopSnow.app to Applications and read README-macOS.txt before opening the app.",
+  "Розпакуй офіційний універсальний ZIP, а потім вкладений DesktopSnow.app.zip. Перемісти DesktopSnow.app у «Програми» та прочитай README-macOS.txt перед першим запуском.",
+  "Распакуй официальный универсальный ZIP, а затем вложенный DesktopSnow.app.zip. Перемести DesktopSnow.app в «Программы» и прочитай README-macOS.txt перед первым запуском."
+ ],
+ "mac.faq.smartscreen.question": [
+  "Does it need Screen Recording access?",
+  "Чи потрібен дозвіл на запис екрана?",
+  "Нужен ли доступ к записи экрана?"
+ ],
+ "mac.faq.smartscreen.answer": [
+  "No permission is needed for desktop or Dock snow. To let snow follow real window edges, you can allow Screen Recording in your Mac’s privacy settings.",
+  "Для снігу на робочому столі та Dock дозвіл не потрібен. Щоб сніг збирався й на краях вікон, можна дозволити запис екрана в параметрах приватності Mac.",
+  "Для снега на рабочем столе и Dock разрешение не нужно. Чтобы снег накапливался и на краях окон, можно разрешить запись экрана в настройках конфиденциальности Mac."
+ ],
+ "mac.faq.smartscreen.link": [
+  "Mac release notes",
+  "Нотатки до релізу для Mac",
+  "Заметки к релизу для Mac"
+ ],
+ "mac.faq.hash.answer": [
+  "Use the official release page to check that the published filename and SHA-256 match your download.",
+  "Звір назву файлу та його SHA-256 із даними на офіційній сторінці релізу.",
+  "Сверь имя файла и его SHA-256 с данными на официальной странице релиза."
+ ]
+});
   let language = 'en';
-  const t = key => copy[key]?.[languages.indexOf(language)] ?? key;
+  const t = key => {
+    const row = (document.documentElement.dataset?.platform === 'macos' && copy['mac.' + key]) || copy[key];
+    return row?.[languages.indexOf(language)] ?? key;
+  };
   const locale = () => locales[language];
 
   function apply() {

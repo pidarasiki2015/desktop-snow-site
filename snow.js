@@ -4,6 +4,11 @@ window.createDeskSnow=({desktop,panel,win,clock})=>{
  const cap=document.getElementById('window-snow'),scene=document.getElementById('scene-snow');
  const ledge=document.getElementById('taskbar-snow'),dust=document.getElementById('brush-snow');
  const ctx=scene.getContext('2d'),rim=cap.getContext('2d'),host=desktop.closest('.scene');
+ const dock=document.documentElement.dataset.platform==='macos'?host.querySelector('.task-center'):null;
+ // The Windows taskbar spans the desktop. The Mac Dock is a floating, finite ledge.
+ let floorX=0,floorY=0,floorW=0;
+ const overLedge=x=>x>=floorX&&x<floorX+floorW;
+ const landingY=x=>dock&&overLedge(x)?floorY:H;
  const floorCtx=ledge.getContext('2d'),dustCtx=dust.getContext('2d');
  const translate=(x,y)=>'translate3d('+x.toFixed(3)+'px,'+y.toFixed(3)+'px,0)';
  const noEffect={shed(){},move(x,y){panel.style.transform=translate(x,y)},geometry(){},setEnabled(){},stopShake(){},setIntensity(){},drag(){},endDrag(){}};
@@ -160,7 +165,7 @@ window.createDeskSnow=({desktop,panel,win,clock})=>{
        const u=(p.x-wx)/width,b=wy+lipAt(foot,u)-lipAt(m,u)-p.s*.25;
        if(p.oy<b && p.y>=b){add(u,4.3);crystalHits++;seedCrystal(p,false);continue;}
      }
-     if(p.y>H+19){land(p.x,.6);seedCrystal(p,false);}
+     if(p.y>landingY(p.x)+(dock&&overLedge(p.x)?0:19)){land(p.x,.6);seedCrystal(p,false);}
      else if(p.x<-25)p.x=p.ox=W+20;else if(p.x>W+25)p.x=p.ox=-20;
    }
  }
@@ -202,9 +207,9 @@ window.createDeskSnow=({desktop,panel,win,clock})=>{
    if(dust.width!==bw||dust.height!==bh){dust.width=bw;dust.height=bh;}
    dustCtx.setTransform(bw/W,0,0,bh/H,0,0);
    edgeR=Math.min(devicePixelRatio||1,2);
-   const fw=Math.max(1,Math.round(W*edgeR)),fh=Math.round(17*edgeR);
+   const fw=Math.max(1,Math.round(floorW*edgeR)),fh=Math.round(17*edgeR);
    if(ledge.width!==fw||ledge.height!==fh){ledge.width=fw;ledge.height=fh;}
-   floorCtx.setTransform(fw/W,0,0,fh/17,0,0);
+   floorCtx.setTransform(fw/floorW,0,0,fh/17,0,0);
    floorShade=floorCtx.createLinearGradient(0,5,0,17);
    floorShade.addColorStop(0,'rgba(255,255,255,.85)');floorShade.addColorStop(.68,'rgba(249,251,253,.94)');floorShade.addColorStop(1,'rgba(219,232,242,.94)');
    floorDirty=true;
@@ -216,7 +221,14 @@ window.createDeskSnow=({desktop,panel,win,clock})=>{
    const dw=desktop.clientWidth,dh=desktop.clientHeight;
    if(dw<1||dh<1)return;
    const rect=desktop.getBoundingClientRect();pageX=rect.left+scrollX;pageY=rect.top+scrollY;
-   if(dw!==W||dh!==H){W=dw;H=dh;sizeLayers()}
+   const dockBox=dock?.getBoundingClientRect(), previous=floorW;
+   floorX=dockBox?dockBox.left-rect.left+7:0;
+   floorY=dockBox?dockBox.top-rect.top+1:dh;
+   floorW=dockBox?Math.max(1,dockBox.width-14):dw;
+   if(dockBox){
+     ledge.style.left=floorX+'px';ledge.style.top=(floorY-17)+'px';ledge.style.width=floorW+'px';
+   }
+   if(dw!==W||dh!==H||previous!==floorW){W=dw;H=dh;sizeLayers()}
    hasWindow=!panel.hidden;
    if(!hasWindow)return;
    const old=width;
@@ -272,8 +284,8 @@ window.createDeskSnow=({desktop,panel,win,clock})=>{
    }capDirty=true;
  }
  function land(x,v){
-   if(x<0||x>=W)return;
-   const i=Math.min(F-1,Math.round(x/W*(F-1)));
+   if(!overLedge(x))return;
+   const i=Math.min(F-1,Math.round((x-floorX)/floorW*(F-1)));
    floor[i]=Math.min(15,floor[i]+v*.69);
    if(i)floor[i-1]=Math.min(15,floor[i-1]+v*.29);
    if(i+1<F)floor[i+1]=Math.min(15,floor[i+1]+v*.22);
@@ -306,7 +318,7 @@ window.createDeskSnow=({desktop,panel,win,clock})=>{
      const min=Math.min(y,py),max=Math.max(y,py),left=Math.min(x,px),right=Math.max(x,px);
      const bx=originX+shownX+settling,by=originY+shownY;
      if((hasWindow&&!panel.dataset.transitioning&&min<=by+capY+R+.7&&max>=by+capY-37&&right>=bx+capX-.6&&left<=bx+capX+width+.6)||
-        (min<=H+.5&&max>=H-16&&right>=0&&left<=W)){
+        (min<=floorY+.5&&max>=floorY-16&&right>=floorX&&left<=floorX+floorW)){
        const k=qEnd*4;brushInput[k]=px;brushInput[k+1]=py;brushInput[k+2]=x;brushInput[k+3]=y;
        qEnd=(qEnd+1)%queueSize;if(qEnd===qStart)qStart=(qStart+1)%queueSize;
        brushInputs++;
@@ -500,11 +512,11 @@ window.createDeskSnow=({desktop,panel,win,clock})=>{
      if(windowed&&width>1&&Math.min(y0,y1)<=by+R+.6&&Math.max(y0,y1)>=by-37){
        brushStamp(rimBrush,profile,bx,width,by,12,x0,y0,x1,y1,true);
      }
-     if(W>1&&Math.min(y0,y1)<=H+.56&&Math.max(y0,y1)>=H-16){
-       brushStamp(barBrush,floorProfile,0,W,H,13,x0,y0,x1,y1,false);
+     if(floorW>1&&Math.min(y0,y1)<=floorY+.56&&Math.max(y0,y1)>=floorY-16){
+       brushStamp(barBrush,floorProfile,floorX,floorW,floorY,13,x0,y0,x1,y1,false);
      }
    }
-   applyBrush(rimBrush,m,true,bx,width,by,t);applyBrush(barBrush,floor,false,0,W,H,t);
+   applyBrush(rimBrush,m,true,bx,width,by,t);applyBrush(barBrush,floor,false,floorX,floorW,floorY,t);
    if(plumeCount||dustWasPainted)paintPlumes(t);
    dustWasPainted=plumeCount>0;
    if(probe)report(t,0,0,performance.now()-start);
@@ -717,7 +729,7 @@ window.createDeskSnow=({desktop,panel,win,clock})=>{
          }
        }
      }
-     if(f.y>=H){land(f.x,.71+f.s*.065);recycle(f);}
+     if(f.y>=landingY(f.x)){land(f.x,.71+f.s*.065);recycle(f);}
      else if(f.x<-11)f.x=f.ox=W+9;else if(f.x>W+11)f.x=f.ox=-9;
    }
    if(active){stepCrystals(dt,collide);if(collide)relax(dt);}
@@ -746,8 +758,9 @@ window.createDeskSnow=({desktop,panel,win,clock})=>{
          f.volume*=.65;
        }
      }
-     if(f.y>=H+f.s*.22||f.age>f.end||f.x<-32||f.x>W+32){
-       if(active&&f.y>=H&&f.kind!==2&&!f.noDeposit)land(f.x,f.volume*.48+.14);
+     const ledgeY=landingY(f.x);
+     if(f.y>=ledgeY+f.s*.22||f.age>f.end||f.x<-32||f.x>W+32){
+       if(active&&f.y>=ledgeY&&f.kind!==2&&!f.noDeposit)land(f.x,f.volume*.48+.14);
        const end=loose[--nl];loose[nl]=f;loose[i]=end;
      }
    }
@@ -820,16 +833,16 @@ window.createDeskSnow=({desktop,panel,win,clock})=>{
    floorDirty=false;lastFloor=t;paintLedge(0,F-1);
  }
  function paintLedge(lo,hi){
-   const step=W/(F-1),sx=ledge.width/W;
+   const step=floorW/(F-1),sx=ledge.width/floorW;
    const left=lo===0?0:Math.floor(step*(lo-.5)*sx)/sx;
-   const right=hi===F-1?W:Math.ceil(step*(hi+.5)*sx)/sx;
+   const right=hi===F-1?floorW:Math.ceil(step*(hi+.5)*sx)/sx;
    const partial=lo>0||hi<F-1;
    if(partial){floorCtx.save();floorCtx.beginPath();floorCtx.rect(left,0,right-left,17);floorCtx.clip();}
    floorCtx.clearRect(left,0,right-left,17);
    for(let i=Math.max(0,lo-2);i<=Math.min(F-1,hi+2);i++)floorProfile[i]=-floor[i];
    floorCtx.beginPath();floorCtx.moveTo(0,17+floorProfile[0]);
    for(let i=1;i<F;i++)floorCtx.quadraticCurveTo((i-1)*step,17+floorProfile[i-1],(i-.5)*step,17+(floorProfile[i-1]+floorProfile[i])*.5);
-   floorCtx.lineTo(W,17+floorProfile[F-1]);floorCtx.lineTo(W,17);floorCtx.lineTo(0,17);floorCtx.closePath();
+   floorCtx.lineTo(floorW,17+floorProfile[F-1]);floorCtx.lineTo(floorW,17);floorCtx.lineTo(0,17);floorCtx.closePath();
    floorCtx.fillStyle=floorShade;floorCtx.fill();if(partial)floorCtx.restore();
  }
  function stamp(tex,x,y,r){
@@ -970,6 +983,7 @@ window.createDeskSnow=({desktop,panel,win,clock})=>{
  new IntersectionObserver(([e])=>{observed=e.isIntersecting;sync()},{threshold:0}).observe(desktop);
  new ResizeObserver(measure).observe(desktop);
  new ResizeObserver(geometry).observe(panel);
+ if(dock)new ResizeObserver(geometry).observe(dock);
  document.addEventListener('visibilitychange',sync);reduced.addEventListener('change',sync);
  mobile.addEventListener('change',()=>{sizeLayers();geometry()});
  return {shed,move(x,y){X=x;Y=y;if(dragging){if(!panRaf)panRaf=requestAnimationFrame(samplePan)}else{if(panRaf){cancelAnimationFrame(panRaf);panRaf=0}commitPan()}if(!active){wx=originX+X;wy=originY+Y}},geometry,setIntensity,drag,endDrag,setEnabled(value){enabled=value;sync()},

@@ -85,7 +85,7 @@
     if('ResizeObserver' in window){
       const layout=new ResizeObserver(position);
       layout.observe(task.parentElement);
-      layout.observe(bar.querySelector('.tray'));
+      layout.observe(document.querySelector('.tray'));
     }
     apply();task.hidden=false;panel.hidden=false;
   }

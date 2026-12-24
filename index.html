@@ -2,37 +2,46 @@
 <html lang="en">
 <head>
  <meta charset="utf-8">
+ <meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; object-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; media-src 'self'; connect-src https://api.github.com; form-action 'none'">
+ <meta name="referrer" content="no-referrer">
  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
  <meta name="theme-color" content="#1d3148">
- <script src="theme.js?v=quick-theme-1"></script>
+ <script src="platform.js?v=1"></script>
+ <script src="theme.js?v=editions-1"></script>
  <link rel="stylesheet" href="theme.css?v=quick-theme-1">
  <meta name="description" data-i18n-content="hero.lead" content="Snow piles up on your windows and taskbar. Give a window a shake to send it flying.">
- <title>Desktop Snow | Snow on your Windows desktop</title>
- <link rel="canonical" href="https://pidarasiki2015.github.io/desktop-snow-site/">
+ <title>Desktop Snow | Windows &amp; macOS</title>
+ <link rel="canonical" href="https://desktop-snow.pages.dev/">
  <meta property="og:type" content="website">
- <meta property="og:url" content="https://pidarasiki2015.github.io/desktop-snow-site/">
- <meta property="og:title" content="Desktop Snow for Windows">
+ <meta property="og:url" content="https://desktop-snow.pages.dev/">
+ <meta property="og:title" content="Desktop Snow for Windows and macOS">
  <meta property="og:description" content="Shake snow off your windows, build a snowman, and send a tiny plow down your taskbar.">
- <meta property="og:image" content="https://pidarasiki2015.github.io/desktop-snow-site/assets/desktop-snow-share-v1.jpg">
+ <meta property="og:image" content="https://desktop-snow.pages.dev/assets/desktop-snow-share-v1.jpg">
  <meta property="og:image:type" content="image/jpeg">
  <meta property="og:image:width" content="1200">
  <meta property="og:image:height" content="630">
  <meta property="og:image:alt" content="Desktop Snow on a winter desktop, with a snowman perched on a snow-covered window.">
  <meta name="twitter:card" content="summary_large_image">
- <meta name="twitter:image" content="https://pidarasiki2015.github.io/desktop-snow-site/assets/desktop-snow-share-v1.jpg">
+ <meta name="twitter:image" content="https://desktop-snow.pages.dev/assets/desktop-snow-share-v1.jpg">
  <meta name="twitter:image:alt" content="Desktop Snow on a winter desktop, with a snowman perched on a snow-covered window.">
  <link rel="icon" href="favicon.ico">
- <link rel="stylesheet" href="style.css?v=04">
+ <link rel="stylesheet" href="style.css?v=security2">
  <link rel="stylesheet" href="windows.css?v=11-faq-motion">
- <script defer src="i18n.js?v=11-personalization"></script>
- <script defer src="app.js?v=04"></script>
- <script defer src="snow.js?v=11-sweep-kick"></script>
- <script defer src="desk.js?v=11-quick-theme-1"></script>
+ <link rel="stylesheet" href="macos.css?v=1">
+ <script defer src="i18n.js?v=desktop-editions-1"></script>
+ <script defer src="macos.js?v=1"></script>
+ <script defer src="app.js?v=desktop-editions-1"></script>
+ <script defer src="snow.js?v=desktop-editions-1"></script>
+ <script defer src="desk.js?v=desktop-editions-1"></script>
 </head>
 <body>
 <svg class="defs" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
  <symbol id="flake" viewBox="0 0 24 24"><path d="M12 1v22m-3-19 3 3 3-3m-6 16 3-3 3 3M2.5 6.5l19 11M3.8 11l4-1-1-4M17.2 18l-1-4 4-1M2.5 17.5l19-11M6.8 18l1-4-4-1m16.4-2-4-1 1-4"/></symbol>
  <symbol id="win" viewBox="0 0 24 24"><path d="M1 1h10v10H1zm12 0h10v10H13zM1 13h10v10H1zm12 0h10v10H13z" stroke="none" fill="currentColor"/></symbol>
+ <symbol id="mac" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M15.2 4.85c.82-.95 1.35-2.17 1.23-3.4-1.34.07-2.67.84-3.46 1.82-.75.88-1.39 2.13-1.2 3.3 1.31.1 2.57-.64 3.43-1.72Zm4.95 12.22c-.5 1.2-.74 1.74-1.4 2.81-.97 1.46-2.17 3.02-3.72 3.05-1.38.02-1.75-.9-3.62-.89-1.86.01-2.26.91-3.64.9-1.45-.02-2.6-1.41-3.58-2.83-2.73-3.97-3.28-9.65-.79-12.02 1.05-1 2.47-1.53 3.83-1.53 1.53 0 2.47.87 3.73.87 1.22 0 1.97-.87 3.74-.87 1.21 0 2.72.51 3.74 1.78-3.22 1.72-2.69 6.81 1.71 8.73Z"/></symbol>
+ <symbol id="finder" viewBox="0 0 48 48"><rect width="48" height="48" rx="11" fill="#63caff" stroke="none"/><path d="M27 0h10a11 11 0 0 1 11 11v26a11 11 0 0 1-11 11H25c-1-5-1.2-11-.2-16.3h-6.7C18.8 20 21.9 9.1 27 0Z" fill="#e7f4ff" stroke="none"/><path d="M12 15v5m23-5v5M9 30c7 10 24.3 10.3 31 0" fill="none" stroke="#16366f" stroke-width="2.3" stroke-linecap="round"/></symbol>
+ <symbol id="compass" viewBox="0 0 48 48"><rect width="48" height="48" rx="11" fill="#e8f4ff" stroke="none"/><circle cx="24" cy="24" r="19" fill="#218fea" stroke="none"/><circle cx="24" cy="24" r="16" fill="none" stroke="#aee5fc" stroke-dasharray="1 3" stroke-width="2"/><path d="m34.5 11.5-8.2 14.2-4.6-4.5Z" fill="#ff544d" stroke="none"/><path d="m13.5 36.5 8.2-15.3 4.6 4.5Z" fill="#fff" stroke="none"/></symbol>
+ <symbol id="mountains" viewBox="0 0 24 24"><path d="m2 18 6-9 4 5 4-9 6 13z"/><path d="m13.8 9.8 2.2 1.7 1.7-2.5"/></symbol>
  <symbol id="folder" viewBox="0 0 24 24"><path d="M2 6a2 2 0 0 1 2-2h5l3 3h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2Z"/><path d="M2 10h20"/></symbol>
  <symbol id="down" viewBox="0 0 24 24"><path d="M12 3v17m-7-7 7 7 7-7"/></symbol>
  <symbol id="out" viewBox="0 0 24 24"><path d="M5 19 19 5M6 5h13v13"/></symbol>
@@ -51,9 +60,13 @@
 </svg>
 <a class="skip" href="#features" data-i18n="nav.skip">Skip to features</a>
 <main>
- <section class="scene" id="demo" data-recording-src="media/desktop-snow-a-little-snow-v4.mp4" data-recording-poster="media/desktop-snow-a-little-snow-v4-poster.webp" data-phase="0" aria-labelledby="product">
+ <section class="scene" id="demo" data-recording-src="media/desktop-snow-showcase-v5.mp4" data-recording-poster="media/desktop-snow-showcase-v5.webp" data-phase="0" aria-labelledby="product">
+  <nav class="edition-picker" aria-label="Desktop edition" data-i18n-aria-label="edition.label">
+   <a href="?platform=windows" data-platform-link="windows"><svg class="i" aria-hidden="true"><use href="#win"/></svg>Windows</a>
+   <a href="?platform=macos" data-platform-link="macos"><svg class="i" aria-hidden="true"><use href="#mac"/></svg>macOS</a>
+  </nav>
   <div class="desktop" id="desktop">
-   <img class="wallpaper" src="assets/evening.webp" width="1672" height="941" fetchpriority="high" alt="">
+   <picture class="wallpaper"><source id="mac-wall" media="not all" srcset="assets/alpenglow.svg"><img class="wallpaper" src="assets/evening.webp" width="1672" height="941" fetchpriority="high" alt=""></picture>
    <div class="float" id="float">
     <article class="window" id="window">
      <button type="button" id="shake-demo" class="instruction" hidden aria-describedby="hint">
@@ -164,12 +177,12 @@
    </ul>
    <dl><div><dt><kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>S</kbd></dt><dd data-i18n="keys.snow">Snow on/off</dd></div>
     <div><dt><kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>D</kbd></dt><dd data-i18n="keys.decor">Decorate</dd></div></dl>
-   <a id="watch-demo" href="media/desktop-snow-a-little-snow-v4.mp4">
+   <a id="watch-demo" href="media/desktop-snow-showcase-v5.mp4">
      <span class="recording-still">
-      <img src="media/desktop-snow-a-little-snow-v4-poster.webp" alt="" loading="lazy" decoding="async" fetchpriority="low" width="768" height="432">
+      <img src="media/desktop-snow-showcase-v5.webp" alt="" loading="lazy" decoding="async" fetchpriority="low" width="768" height="432">
       <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M9 5.7v12.6l10-6.3z" fill="currentColor"/></svg>
      </span>
-     <span class="recording-text"><strong data-i18n="demo.watch">Watch Desktop Snow in action</strong><span data-i18n="demo.videoLength">18-second video</span></span>
+     <span class="recording-text"><strong data-i18n="demo.watch">Watch Desktop Snow in action</strong><span data-i18n="demo.videoLength">20-second video</span></span>
     </a>
   </div>
   <div class="gallery">
@@ -178,7 +191,7 @@
     <button type="button" data-shot="decor" data-i18n="settings.decor">Decorations</button>
     <button type="button" data-shot="general" data-i18n="settings.general">General</button>
    </div>
-   <div id="shots" style="background:#202020;border-radius:6px">
+   <div id="shots">
     <figure class="shot" id="shot-snow"><img src="screenshots/settings-en-snow.webp" data-settings-shot data-src-en="screenshots/settings-en-snow.webp" data-src-ua="screenshots/settings-uk-snow.webp" data-src-ru="screenshots/settings-snow.webp?v=d46af6888ded" loading="lazy" alt="Desktop Snow: snowfall settings" data-i18n-alt="settings.snowAlt" width="976" height="701" decoding="async" fetchpriority="low"></figure>
     <figure class="shot" id="shot-decor"><img src="screenshots/settings-en-decor.webp" data-settings-shot data-src-en="screenshots/settings-en-decor.webp" data-src-ua="screenshots/settings-uk-decor.webp" data-src-ru="screenshots/settings-decor.webp?v=02676bafa7c6" loading="lazy" alt="Desktop Snow: decoration settings" data-i18n-alt="settings.decorAlt" width="976" height="701" decoding="async" fetchpriority="low"></figure>
     <figure class="shot" id="shot-general"><img src="screenshots/settings-en-general.webp" data-settings-shot data-src-en="screenshots/settings-en-general.webp" data-src-ua="screenshots/settings-uk-general.webp" data-src-ru="screenshots/settings-general.webp?v=ede049f4f3e0" loading="lazy" alt="Desktop Snow: general settings" data-i18n-alt="settings.generalAlt" width="976" height="701" decoding="async" fetchpriority="low"></figure>
@@ -196,7 +209,7 @@
     <summary><span data-i18n="faq.smartscreen.question">Why does Windows warn me when I open Desktop Snow?</span><svg class="i faq-toggle" aria-hidden="true" viewBox="0 0 24 24"><path d="M6 12h12"/><path class="faq-toggle-stem" d="M12 6v12"/></svg></summary>
     <p><span data-i18n="faq.smartscreen.answer">Microsoft Defender SmartScreen may warn that Windows protected your PC if the download doesn't have an established reputation yet. Download Desktop Snow only from its official GitHub Releases and compare the file's SHA-256 with the checksum on the release page. If Defender reports a threat rather than an unrecognized app, don't run the file.</span> <a href="https://support.microsoft.com/en-us/windows/security/windows-security/app-browser-control-in-the-windows-security-app" data-i18n="faq.smartscreen.link">About SmartScreen</a></p>
    </details>
-   <details><summary><span data-i18n="faq.hash.question">How do I verify my download?</span><svg class="i faq-toggle" aria-hidden="true" viewBox="0 0 24 24"><path d="M6 12h12"/><path class="faq-toggle-stem" d="M12 6v12"/></svg></summary><p><span data-i18n="faq.hash.answer">Compare the SHA-256 hash with the one listed on the release page.</span> <a data-release-index href="https://github.com/pusdy40k1337/desktop-snow/releases" data-i18n="downloads.index">GitHub Releases</a></p></details>
+   <details><summary><span data-i18n="faq.hash.question">How do I verify my download?</span><svg class="i faq-toggle" aria-hidden="true" viewBox="0 0 24 24"><path d="M6 12h12"/><path class="faq-toggle-stem" d="M12 6v12"/></svg></summary><p><span data-i18n="faq.hash.answer">Compare the SHA-256 hash with the one listed on the release page.</span> <a data-release-verify href="https://github.com/pusdy40k1337/desktop-snow/releases" data-i18n="downloads.index">GitHub Releases</a></p></details>
   </div>
  </section>
 </main>
@@ -207,5 +220,28 @@
  <small>WindowDesk 11</small>
 </footer>
 <dialog id="viewer" aria-labelledby="viewer-name"><div class="head"><span id="viewer-name"></span><button type="button" id="dismiss" data-i18n-aria-label="demo.close"><svg class="i" aria-hidden="true"><use href="#exit"/></svg></button></div><div class="media"></div></dialog>
+<template id="mac-shell">
+ <header class="mac-menubar">
+  <nav class="menu-commands" aria-label="Finder">
+   <a href="#demo" class="menu-mark" aria-label="Desktop Snow"><svg class="i" aria-hidden="true"><use href="#mac"/></svg></a>
+   <button id="finder-open" type="button">Finder</button>
+   <details><summary data-i18n="mac.file">File</summary><div class="mac-menu"><a data-release-exe href="https://github.com/pusdy40k1337/desktop-snow/releases/tag/v1.2.0-mac-pre"><span data-release-exe-label>Download for macOS</span></a><a data-release-verify data-i18n="mac.notes">Release notes</a></div></details>
+   <details><summary data-i18n="mac.view">View</summary><div class="mac-menu"><button type="button" data-mac-action="appearance" data-i18n="theme.mode">Choose your mode</button><button type="button" data-mac-action="snow" data-i18n="tray.settings">Snow options</button></div></details>
+   <a href="#faq" data-i18n="mac.help">Help</a>
+  </nav>
+ </header>
+ <aside class="finder-sidebar" aria-label="Finder">
+  <small data-i18n="mac.favorites">Favorites</small>
+  <a class="sidebar-current" href="#product"><svg class="i"><use href="#mountains"/></svg><span data-i18n="mac.overview">Overview</span></a>
+  <a href="#features"><svg class="i"><use href="#folder"/></svg><span data-i18n="mac.guide">Field guide</span></a>
+  <a href="#faq"><svg class="i"><use href="#question"/></svg><span data-i18n="nav.faq">Questions</span></a>
+  <small class="location-label" data-i18n="mac.locations">Locations</small>
+  <span class="sidebar-local"><svg class="i"><use href="#mac"/></svg>macOS</span>
+ </aside>
+ <div class="finder-label"><span class="label-dot"></span><span data-i18n="mac.collection">Alpine collection</span><span class="finder-num">/ 01</span></div>
+ <div class="mac-horizon" aria-hidden="true"><span data-i18n="mac.wallpaper">Wallpaper / 01</span><b data-i18n="mac.alpenglow">Alpenglow</b><i></i></div>
+ <div class="finder-status"><span><svg class="i"><use href="#folder"/></svg><span>Finder</span><span>›</span><b>Desktop Snow</b></span><span data-i18n="mac.preview">Desktop preview</span></div>
+ <p class="gallery-caption" data-i18n="mac.windowsGallery">From the Windows edition · Settings gallery</p>
+</template>
 </body>
 </html>

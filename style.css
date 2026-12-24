@@ -238,3 +238,5 @@ dialog::backdrop{background:#101c2ce0}
  .primary{padding-block:8px;min-height:44px}
 }
 @media(min-aspect-ratio:21/10) and (min-width:1000px){.desktop{min-height:max(600px,49vw,calc(100svh - var(--bar)))}}
+
+#shots{background:#202020;border-radius:6px}

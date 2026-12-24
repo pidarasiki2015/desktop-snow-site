@@ -6,6 +6,7 @@
  const scene=$('#demo'), desktop=$('#desktop'), panel=$('#float'), win=$('#window');
  const grip=$('#grip'), shake=$('#shake-demo'), status=$('#demo-status');
  const task=$('#task'), minimize=$('#minimize'), center=$('#center'), intro=$('#intro');
+ const dockGap=document.documentElement.dataset.platform==='macos'?100:36;
  const reduced=matchMedia('(prefers-reduced-motion: reduce)');
  const controls=['.controls','#shake-demo','.demo-actions','.locale','#task','.clock','.switch','#expand','#start','#search','#snow-tray'];
  const clamp=(n,min,max)=>Math.max(min,Math.min(n,max));
@@ -40,8 +41,8 @@
    if(panel.hidden||panel.dataset.transitioning)return;
    const a=panel.getBoundingClientRect(), d=desktop.getBoundingClientRect();
    const safe=Math.max(0,Math.min(12,(d.width-a.width)/2));
-   const top=Math.min(Math.max(116,Math.round(a.width*.24)),Math.max(0,d.height-a.height-36));
-   position(x+clamp(a.left-d.left,safe,d.width-a.width-safe)-(a.left-d.left),y+clamp(a.top-d.top,top,d.height-a.height-36)-(a.top-d.top));
+   const top=Math.min(Math.max(116,Math.round(a.width*.24)),Math.max(0,d.height-a.height-dockGap));
+   position(x+clamp(a.left-d.left,safe,d.width-a.width-safe)-(a.left-d.left),y+clamp(a.top-d.top,top,d.height-a.height-dockGap)-(a.top-d.top));
  }
  function compact(state){
    panel.classList.toggle('compact',state);intro.hidden=state;
@@ -115,7 +116,7 @@
    const d=desktop.getBoundingClientRect(),b=panel.getBoundingClientRect();
    gesture={id:e.pointerId,sx:e.clientX,sy:e.clientY,ox:x,oy:y,px:x,py:y,pt:e.timeStamp,vx:0,vy:0,moved:false,
     xMin:x+d.left+8-b.left,xMax:x+d.right-8-b.right,
-    yMin:y+d.top+Math.max(100,b.width*.205)-b.top,yMax:y+d.bottom-22-b.bottom};
+    yMin:y+d.top+Math.max(100,b.width*.205)-b.top,yMax:y+d.bottom-(dockGap===100?100:22)-b.bottom};
    grip.setPointerCapture(e.pointerId);
  });
  grip.addEventListener('pointermove',e=>{
@@ -160,6 +161,10 @@
    if(previousMinute===minute)return;previousMinute=minute;
    const now=new Date(),time=$('.clock');
    time.dateTime=now.toISOString();
+   if (document.documentElement.dataset.platform === 'macos') {
+     time.textContent=now.toLocaleTimeString(DesktopSnowI18n.locale(),{hour:'2-digit',minute:'2-digit',hour12:false});
+     return;
+   }
    time.textContent=now.toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit'})+'\n'+now.toLocaleDateString('de-DE',{day:'2-digit',month:'2-digit',year:'numeric'});
  }
  clock();
@@ -210,7 +215,7 @@
  let bareMeta=false;
  window.addEventListener('blur',()=>{bareMeta=false});
  document.addEventListener('keyup',e=>{
-   if(e.key==='Meta'&&bareMeta){bareMeta=false;if(document.hasFocus())showMenu(start)}
+   if(document.documentElement.dataset.platform!=='macos'&&e.key==='Meta'&&bareMeta){bareMeta=false;if(document.hasFocus())showMenu(start)}
  });
  document.addEventListener('keydown',e=>{
    bareMeta=e.key==='Meta'&&!e.altKey&&!e.ctrlKey&&!e.shiftKey&&!e.repeat;
@@ -341,7 +346,14 @@
    media.replaceChildren();
  });
  const watch=$('#watch-demo');
- if(watch&&scene.dataset.recordingSrc&&typeof viewer.showModal==='function'){
+ // Local handoffs do not redistribute the hosted film. The production player
+ // remains same-origin and lazy. Local previews link to the very same film.
+ const localPreview=location.protocol==='file:'||['localhost','127.0.0.1','[::1]'].includes(location.hostname);
+ if(watch&&localPreview){
+   watch.href=new URL(scene.dataset.recordingSrc,'https://desktop-snow.pages.dev/').href;
+   watch.target='_blank';watch.rel='noopener noreferrer';
+ }
+ if(!localPreview&&watch&&scene.dataset.recordingSrc&&typeof viewer.showModal==='function'){
    watch.setAttribute('aria-haspopup','dialog');
    watch.setAttribute('aria-controls','viewer');
    watch.addEventListener('click',e=>{
