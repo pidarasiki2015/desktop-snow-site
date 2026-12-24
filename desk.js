@@ -346,14 +346,14 @@
    media.replaceChildren();
  });
  const watch=$('#watch-demo');
- // Local handoffs do not redistribute the hosted film. The production player
- // remains same-origin and lazy. Local previews link to the very same film.
- const localPreview=location.protocol==='file:'||['localhost','127.0.0.1','[::1]'].includes(location.hostname);
- if(watch&&localPreview){
+ // GitHub Pages and local handoffs do not redistribute the hosted film. The player
+ // remains same-origin and lazy on the canonical host. Mirrors link to that film.
+ const hostedRecording=location.origin==='https://desktop-snow.pages.dev';
+ if(watch&&!hostedRecording){
    watch.href=new URL(scene.dataset.recordingSrc,'https://desktop-snow.pages.dev/').href;
    watch.target='_blank';watch.rel='noopener noreferrer';
  }
- if(!localPreview&&watch&&scene.dataset.recordingSrc&&typeof viewer.showModal==='function'){
+ if(hostedRecording&&watch&&scene.dataset.recordingSrc&&typeof viewer.showModal==='function'){
    watch.setAttribute('aria-haspopup','dialog');
    watch.setAttribute('aria-controls','viewer');
    watch.addEventListener('click',e=>{
